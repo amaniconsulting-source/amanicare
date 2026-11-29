@@ -20,7 +20,7 @@ export interface UserRow {
 export interface OtpRow {
   phone: string; code_hash: string; expires_at: number; attempts: number; sent_count: number; window_start: number;
 }
-export interface SessionRow { token_hash: string; user_id: string; expires_at: number }
+export interface SessionRow { token_hash: string; user_id: string; expires_at: number; last_active_at: number }
 export interface ClinicRow {
   id: string; name: string; commune: string; city: string; whatsapp_phone: string; payout_method: string;
   payout_account: string; trust: number; active: number; category: Category; created_at: string;

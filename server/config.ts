@@ -43,6 +43,8 @@ export const config = {
   supportEmail: env.SUPPORT_EMAIL || 'info@amaniconsultinggroup.com',
   supportWhatsApp: env.SUPPORT_WHATSAPP || '',
   sessionDays: Number(env.SESSION_DAYS || 30),
+  // Logged out after this many minutes without using the app (health and payment data). 0 = never.
+  idleMinutes: Number(env.IDLE_MINUTES ?? 20),
 
   // Shows the OTP code in the API response. NEVER enable in production.
   otpDev: bool(env.OTP_DEV, env.NODE_ENV !== 'production'),

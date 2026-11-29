@@ -149,13 +149,18 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
   // Every request that changes something is sent as JSON, even without data (e.g. DELETE):
   // the server refuses anything else, as a protection against forged requests from other sites.
   const send = method !== 'GET' ? (body ?? {}) : undefined;
+  const headers: Record<string, string> = send !== undefined ? { 'content-type': 'application/json' } : {};
+  // Nobody has touched the app for a minute: this is one of its own background checks, which must not
+  // keep the session alive (see the inactivity logout below).
+  if (Date.now() - lastActive() > 60_000) headers['x-amc-idle'] = '1';
   const res = await fetch(path, {
-    method, credentials: 'same-origin',
-    headers: send !== undefined ? { 'content-type': 'application/json' } : {},
+    method, credentials: 'same-origin', headers,
     body: send !== undefined ? JSON.stringify(send) : undefined,
   });
   checkVersion(res.headers.get('x-app-version'));
   const data = await res.json().catch(() => ({}));
+  if (typeof data.idleMinutes === 'number') idleMinutes = data.idleMinutes;
+  if (res.status === 401 && data.error === 'login_required' && state.me) { logout('idle'); }
   if (!res.ok) throw new ApiError(data.error, res.status, data.message);
   return data as T;
 }
@@ -826,6 +831,7 @@ function renderLogin(): void {
         <h1>${t('login.title')}</h1>
         <p class="muted">${t('login.subtitle')}</p>
         ${pendingInvite() ? `<p class="notice info">${t('login.invited')}</p>` : ''}
+        ${loggedOutNotice ? `<p class="notice info" role="status">${esc(loggedOutNotice)}</p>` : ''}
         ${s.step === 'phone' ? `
           <p class="side-q">${t('side.question')}</p>
           <div class="sides">${(['family', 'payer'] as const).map((r) => `<button type="button" class="side ${s.side === r ? 'on' : ''}" data-side="${r}" aria-pressed="${s.side === r}">
@@ -903,6 +909,7 @@ function renderLogin(): void {
 
 async function signedIn(user: Me): Promise<void> {
   state.me = user;
+  loggedOutNotice = ''; activeAt = 0; markActive();
   setUser(user.id, user.role);
   if (user.lang && user.lang !== state.lang && LANGS.includes(user.lang)) await loadLang(user.lang);
   document.getElementById('logoutBtn')!.classList.remove('hidden');
@@ -1852,6 +1859,61 @@ async function liveTick(): Promise<void> {
   } catch { /* offline for a moment: next tick */ } finally { liveBusy = false; }
 }
 
+// ---------- logout after inactivity ----------
+// Bills hold health and payment details, and phones get lent and computers shared (hospital desks).
+// After IDLE_MINUTES without a tap, a key or a scroll (20 by default), the person is logged out; a warning
+// with a countdown comes 2 minutes before. Shared by all the tabs of this browser. The server applies the
+// same limit on its side, so a phone left asleep is logged out too. Their screen (tab) is kept for when they
+// log back in.
+let idleMinutes = 20;
+const ACTIVE_KEY = 'amc_last_active';
+const WARN_MS = 2 * 60_000;
+let activeAt = Date.now();
+function lastActive(): number {
+  try { return Math.max(activeAt, Number(localStorage.getItem(ACTIVE_KEY)) || 0); } catch { return activeAt; }
+}
+function markActive(): void {
+  const t = Date.now();
+  if (t - activeAt < 5000) return;
+  const quietFor = t - lastActive();
+  activeAt = t;
+  try { localStorage.setItem(ACTIVE_KEY, String(t)); } catch {}
+  hideIdleWarning();
+  // Back after a quiet minute or more: tell the server now, in case nothing else is sent before its limit.
+  if (state.me && quietFor > 60_000) api('GET', '/api/me').catch(() => {});
+}
+for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel', 'scroll']) addEventListener(ev, markActive, { passive: true, capture: true });
+
+let idleBar: HTMLElement | null = null;
+function hideIdleWarning(): void { idleBar?.remove(); idleBar = null; }
+function idleCheck(): void {
+  if (!state.me || idleMinutes <= 0) { hideIdleWarning(); return; }
+  const left = idleMinutes * 60_000 - (Date.now() - lastActive());
+  if (left <= 0) { logout('idle'); return; }
+  if (left > WARN_MS) { hideIdleWarning(); return; }
+  if (!idleBar) {
+    idleBar = document.createElement('div');
+    idleBar.className = 'update-bar idle-bar'; idleBar.setAttribute('role', 'alertdialog');
+    idleBar.innerHTML = `<span></span><button>${t('idle.stay')}</button>`;
+    idleBar.querySelector('button')!.onclick = () => { activeAt = 0; markActive(); }; // (the tap itself already counted)
+    document.body.append(idleBar);
+  }
+  idleBar.querySelector('span')!.textContent = t('idle.warning', { sec: String(Math.ceil(left / 1000)) });
+}
+setInterval(idleCheck, 1000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) idleCheck(); });
+
+let loggedOutNotice = '';
+async function logout(reason?: 'idle'): Promise<void> {
+  if (!state.me) return;
+  state.me = null; // first, so the requests below can't call this again
+  hideIdleWarning();
+  if (reason === 'idle') loggedOutNotice = t('idle.loggedOut', { min: String(idleMinutes) });
+  await api('POST', '/api/auth/logout', {}).catch(() => {});
+  closeModal();
+  setUser(null); markSupportUnread(false); document.getElementById('logoutBtn')!.classList.add('hidden'); route();
+}
+
 function route(): void {
   renderTabbar();
   if (!state.me) return renderLogin();
@@ -1869,10 +1931,7 @@ document.getElementById('langSel')!.addEventListener('change', async (e) => {
   if (state.me) api('PATCH', '/api/me', { lang: state.lang }).catch(() => {});
   route();
 });
-document.getElementById('logoutBtn')!.addEventListener('click', async () => {
-  await api('POST', '/api/auth/logout', {}).catch(() => {});
-  state.me = null; setUser(null); markSupportUnread(false); document.getElementById('logoutBtn')!.classList.add('hidden'); route();
-});
+document.getElementById('logoutBtn')!.addEventListener('click', () => { logout(); });
 
 // An invitation link (/?invite=CODE) is kept until the relative has logged in, then accepted.
 const INVITE_KEY = 'pendingInvite';

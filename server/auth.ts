@@ -43,7 +43,7 @@ export async function verifyOtp(phone: string, code: string, { consume = true } 
 
 export async function createSession(userId: string): Promise<string> {
   const token = randomBytes(32).toString('base64url');
-  await run('INSERT INTO sessions(token_hash, user_id, expires_at) VALUES($1,$2,$3)', sha(token), userId, now() + config.sessionDays * 864e5);
+  await run('INSERT INTO sessions(token_hash, user_id, expires_at, last_active_at) VALUES($1,$2,$3,$4)', sha(token), userId, now() + config.sessionDays * 864e5, now());
   await audit(userId, 'login');
   return token;
 }
@@ -62,6 +62,20 @@ export async function currentUser(req: IncomingMessage): Promise<UserRow | null>
   if (!token) return null;
   const s = await one<SessionRow>('SELECT * FROM sessions WHERE token_hash = $1', sha(token));
   if (!s || s.expires_at < now()) return null;
+  if (config.idleMinutes > 0) {
+    const t = now();
+    const last = Number(s.last_active_at) || t;
+    if (t - last > config.idleMinutes * 60_000) {
+      await run('DELETE FROM sessions WHERE token_hash = $1', s.token_hash);
+      await audit(s.user_id, 'logout_idle');
+      return null;
+    }
+    // Only what the person does counts. The app's own checks in the background (live updates, chat,
+    // payment status) are sent with x-amc-idle: 1 and don't keep an unattended screen logged in.
+    if (req.headers['x-amc-idle'] !== '1' && t - last > 30_000) {
+      await run('UPDATE sessions SET last_active_at = $1 WHERE token_hash = $2', t, s.token_hash);
+    }
+  }
   const user = await one<UserRow>('SELECT * FROM users WHERE id = $1', s.user_id);
   return user && user.active ? user : null;
 }

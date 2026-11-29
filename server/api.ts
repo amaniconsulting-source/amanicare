@@ -55,7 +55,7 @@ router.post('/api/auth/verify', async ({ body, res }: Ctx) => {
     lang: isLang(body.lang) ? body.lang : 'fr',
   });
   res.setHeader('set-cookie', sessionCookie(await createSession(user.id)));
-  return { user: userView(user) };
+  return { user: userView(user), idleMinutes: config.idleMinutes };
 });
 
 router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
@@ -64,7 +64,7 @@ router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
   return { ok: true };
 });
 
-router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user) }));
+router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user), idleMinutes: config.idleMinutes }));
 
 router.patch('/api/me', requireRole(), async ({ user, body }: AuthCtx) => {
   if (body.name !== undefined) await run('UPDATE users SET name = $1 WHERE id = $2', str(body.name, { min: 1, max: 80, name: 'name' }), user.id);

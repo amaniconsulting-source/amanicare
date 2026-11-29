@@ -652,5 +652,8 @@
  "pay.sum.total": "Total à payer",
  "pay.neverAsk": "AmaniCare ne vous demandera jamais votre code PIN, votre mot de passe ou vos données de carte, ni par téléphone ni par WhatsApp.",
  "pay.redirect.title": "Redirection vers la page sécurisée de FlexPaie…",
- "pay.redirect.body": "Saisissez votre carte sur la page FlexPaie. Une fois le paiement terminé, vous reviendrez automatiquement sur AmaniCare."
+ "pay.redirect.body": "Saisissez votre carte sur la page FlexPaie. Une fois le paiement terminé, vous reviendrez automatiquement sur AmaniCare.",
+ "idle.warning": "Par sécurité, vous serez déconnecté dans {sec} s sans activité.",
+ "idle.stay": "Rester connecté",
+ "idle.loggedOut": "Par sécurité, vous avez été déconnecté après {min} minutes sans activité. Reconnectez-vous pour continuer."
 }

@@ -653,5 +653,8 @@
  "pay.sum.total": "Nyonso ya kofuta",
  "pay.neverAsk": "AmaniCare ekosenga yo ata mokolo moko te code PIN, mot de passe to ba informations ya karte, na telefone to na WhatsApp.",
  "pay.redirect.title": "Tozali kotinda yo na lokasa ya libateli ya FlexPaie…",
- "pay.redirect.body": "Koma karte na yo na lokasa ya FlexPaie. Soki kofuta esili, okozonga na AmaniCare yo moko."
+ "pay.redirect.body": "Koma karte na yo na lokasa ya FlexPaie. Soki kofuta esili, okozonga na AmaniCare yo moko.",
+ "idle.warning": "Mpo na bokengi, okobima na {sec} s soki osali eloko te.",
+ "idle.stay": "Tikala kati",
+ "idle.loggedOut": "Mpo na bokengi, obimi nsima ya miniti {min} oyo osalaki eloko te. Kota lisusu mpo na kokoba."
 }

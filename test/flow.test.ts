@@ -45,7 +45,7 @@ after(async () => {
   await admin(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
 });
 
-type Api = ((method: string, path: string, body?: unknown) => Promise<{ status: number; data: any }>) & { raw: (path: string) => Promise<Response> };
+type Api = ((method: string, path: string, body?: unknown) => Promise<{ status: number; data: any }>) & { raw: (path: string, headers?: Record<string, string>) => Promise<Response> };
 function client(): Api {
   let cookie = '';
   const api = async (method: string, path: string, body?: unknown) => {
@@ -57,7 +57,7 @@ function client(): Api {
     const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
     return { status: res.status, data };
   };
-  return Object.assign(api, { raw: (path: string) => fetch(base + path, { headers: { cookie } }) });
+  return Object.assign(api, { raw: (path: string, headers: Record<string, string> = {}) => fetch(base + path, { headers: { ...headers, cookie } }) });
 }
 /** A photo of the bill (required): a unique fake image per call, read into a draft. */
 /** A fake photo: JPEG's first bytes, then filler (the server checks the file really is a JPEG). */
@@ -978,4 +978,28 @@ test('live updates: the bills fingerprint changes when a bill changes, and only 
   const again = await staff('POST', `/api/bills/${bill.id}/confirm`, {});
   assert.equal(again.status, 409);
   assert.equal(again.data.error, 'not_awaiting_clinic');
+});
+
+test('inactivity: logged out after IDLE_MINUTES without use; background checks do not keep the session alive', async () => {
+  const payer = client();
+  await login(payer, '+15550003101', { name: 'Idle Payer', role: 'payer' });
+  const me = await payer('GET', '/api/me');
+  assert.equal(me.data.idleMinutes, 20);
+  const uid = me.data.user.id;
+  const ago = (min: number) => run('UPDATE sessions SET last_active_at = $1 WHERE user_id = $2', Date.now() - min * 60_000, uid);
+  const lastActive = async () => Number((await one<{ last_active_at: string }>('SELECT last_active_at FROM sessions WHERE user_id = $1', uid))!.last_active_at);
+  // 10 minutes ago, then a background check (live updates): still logged in, and the clock is not reset.
+  await ago(10);
+  const before = await lastActive();
+  const bg = await payer.raw('/api/bills/stamp', { 'x-amc-idle': '1' });
+  assert.equal(bg.status, 200);
+  assert.equal(await lastActive(), before);
+  // Something the person did: the clock restarts.
+  await payer('GET', '/api/bills');
+  assert.ok((await lastActive()) > before);
+  // 21 minutes without use: the session is gone, even for a request the person makes.
+  await ago(21);
+  assert.equal((await payer('GET', '/api/me')).data.user, null);
+  assert.equal((await payer('GET', '/api/bills')).status, 401);
+  assert.equal(await one('SELECT 1 FROM sessions WHERE user_id = $1', uid), undefined);
 });
