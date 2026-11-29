@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { config } from './config.js';
 import { one, all, run, tx, audit, setSetting } from './db.js';
 import { Router, HttpError, bad, notFound, forbidden, str, num, oneOf, phone, pageOf, type AuthCtx, type Body, type Ctx } from './http.js';
-import { requestOtp, verifyOtp, createSession, sessionCookie, destroySession, findOrCreateUser, requireRole } from './auth.js';
+import { requestOtp, verifyOtp, createSession, sessionCookie, destroySession, findOrCreateUser, requireRole, idleMinutesFor } from './auth.js';
 import { createDraft, createBill, clinicDecision, reviewDecision, changeClinic, payerDecline, resendToClinic, hospitalReason, listBillsFor, listAllBills, billsStamp, view, canView, getBill, settings, prices, STATUSES, attachWaitingBills, notifyPayerOf } from './bills.js';
 import { startPayment, applyPaymentUpdate, retryPayout, refreshPayment, adminCheckPayment, adminMarkReceived } from './payments/flow.js';
 import { getPartner, hasPartner } from './payments/partners.js';
@@ -55,7 +55,7 @@ router.post('/api/auth/verify', async ({ body, res }: Ctx) => {
     lang: isLang(body.lang) ? body.lang : 'fr',
   });
   res.setHeader('set-cookie', sessionCookie(await createSession(user.id)));
-  return { user: userView(user), idleMinutes: config.idleMinutes };
+  return { user: userView(user), idleMinutes: idleMinutesFor(user.role) };
 });
 
 router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
@@ -64,7 +64,7 @@ router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
   return { ok: true };
 });
 
-router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user), idleMinutes: config.idleMinutes }));
+router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user), idleMinutes: idleMinutesFor(user?.role) }));
 
 router.patch('/api/me', requireRole(), async ({ user, body }: AuthCtx) => {
   if (body.name !== undefined) await run('UPDATE users SET name = $1 WHERE id = $2', str(body.name, { min: 1, max: 80, name: 'name' }), user.id);

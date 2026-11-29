@@ -1002,4 +1002,11 @@ test('inactivity: logged out after IDLE_MINUTES without use; background checks d
   assert.equal((await payer('GET', '/api/me')).data.user, null);
   assert.equal((await payer('GET', '/api/bills')).status, 401);
   assert.equal(await one('SELECT 1 FROM sessions WHERE user_id = $1', uid), undefined);
+  // Hospital staff (shared desk computers): 15 minutes.
+  const staff = client();
+  await login(staff, '+243810000001');
+  const sm = await staff('GET', '/api/me');
+  assert.equal(sm.data.idleMinutes, 15);
+  await run('UPDATE sessions SET last_active_at = $1 WHERE user_id = $2', Date.now() - 16 * 60_000, sm.data.user.id);
+  assert.equal((await staff('GET', '/api/me')).data.user, null);
 });

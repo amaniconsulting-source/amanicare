@@ -62,10 +62,13 @@ export async function currentUser(req: IncomingMessage): Promise<UserRow | null>
   if (!token) return null;
   const s = await one<SessionRow>('SELECT * FROM sessions WHERE token_hash = $1', sha(token));
   if (!s || s.expires_at < now()) return null;
-  if (config.idleMinutes > 0) {
+  const user = await one<UserRow>('SELECT * FROM users WHERE id = $1', s.user_id);
+  if (!user || !user.active) return null;
+  const idle = idleMinutesFor(user.role);
+  if (idle > 0) {
     const t = now();
     const last = Number(s.last_active_at) || t;
-    if (t - last > config.idleMinutes * 60_000) {
+    if (t - last > idle * 60_000) {
       await run('DELETE FROM sessions WHERE token_hash = $1', s.token_hash);
       await audit(s.user_id, 'logout_idle');
       return null;
@@ -76,8 +79,12 @@ export async function currentUser(req: IncomingMessage): Promise<UserRow | null>
       await run('UPDATE sessions SET last_active_at = $1 WHERE token_hash = $2', t, s.token_hash);
     }
   }
-  const user = await one<UserRow>('SELECT * FROM users WHERE id = $1', s.user_id);
-  return user && user.active ? user : null;
+  return user;
+}
+
+/** Minutes without activity before logout: shorter for hospital staff and admins. 0 = never. */
+export function idleMinutesFor(role: Role | null | undefined): number {
+  return role === 'clinic' || role === 'admin' ? config.idleMinutesStaff : config.idleMinutes;
 }
 
 export async function findOrCreateUser(phone: string, { name, role, lang }: { name: string; role?: unknown; lang?: string }):

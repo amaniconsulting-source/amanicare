@@ -44,7 +44,9 @@ export const config = {
   supportWhatsApp: env.SUPPORT_WHATSAPP || '',
   sessionDays: Number(env.SESSION_DAYS || 30),
   // Logged out after this many minutes without using the app (health and payment data). 0 = never.
+  // Families and payers (their own phones) / hospital staff and admins (shared desk computers, many patients).
   idleMinutes: Number(env.IDLE_MINUTES ?? 20),
+  idleMinutesStaff: Number(env.IDLE_MINUTES_STAFF ?? 15),
 
   // Shows the OTP code in the API response. NEVER enable in production.
   otpDev: bool(env.OTP_DEV, env.NODE_ENV !== 'production'),
