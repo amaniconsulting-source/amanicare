@@ -45,8 +45,8 @@ export const config = {
   sessionDays: Number(env.SESSION_DAYS || 30),
   // Logged out after this many minutes without using the app (health and payment data). 0 = never.
   // Families and payers (their own phones) / hospital staff and admins (shared desk computers, many patients).
-  idleMinutes: Number(env.IDLE_MINUTES ?? 20),
-  idleMinutesStaff: Number(env.IDLE_MINUTES_STAFF ?? 15),
+  idleMinutes: minutes(env.IDLE_MINUTES, 20),
+  idleMinutesStaff: minutes(env.IDLE_MINUTES_STAFF, 15),
 
   // Shows the OTP code in the API response. NEVER enable in production.
   otpDev: bool(env.OTP_DEV, env.NODE_ENV !== 'production'),
@@ -113,3 +113,10 @@ export const config = {
 };
 
 export type Config = typeof config;
+
+/** A number of minutes from a setting: "15" and "15 minutes" both give 15; empty or unreadable gives the default
+ *  (never 0, which would quietly turn the protection off). */
+function minutes(v: string | undefined, fallback: number): number {
+  const n = parseInt(String(v ?? '').trim(), 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+}
