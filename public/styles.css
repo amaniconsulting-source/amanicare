@@ -12,7 +12,7 @@
 html,body{margin:0}
 body{font-family:Inter,system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);font-size:16px;line-height:1.45;padding-bottom:env(safe-area-inset-bottom)}
 .bar{position:sticky;top:0;z-index:10;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 16px;padding-top:calc(10px + env(safe-area-inset-top));background:var(--card);border-bottom:1px solid var(--line)}
-.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px;color:var(--brand)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:700;font-size:18px;color:var(--brand);text-decoration:none}
 .bar-actions{display:flex;align-items:center;gap:8px}
 .bar select{width:auto;padding:6px 8px;font-size:14px}
 main{max-width:720px;margin:0 auto;padding:16px}
