@@ -132,7 +132,7 @@ async function serveStatic(path: string, res: ServerResponse, req?: IncomingMess
 
 // With SITE_PASSWORD set, everything except these paths asks for the password first.
 // sw.js and the manifest are fetched by the browser without the password; neither holds private data.
-const PUBLIC_PATHS = new Set(['/healthz', '/privacy.html', '/styles.css', '/icon.svg', '/icon-192.png', '/favicon.ico', '/sw.js', '/manifest.webmanifest']);
+const PUBLIC_PATHS = new Set(['/healthz', '/privacy.html', '/terms.html', '/styles.css', '/icon.svg', '/icon-192.png', '/favicon.ico', '/sw.js', '/manifest.webmanifest']);
 const isPublic = (path: string) => PUBLIC_PATHS.has(path) || path.startsWith('/api/webhooks/');
 const SITE_COOKIE = 'amc_site';
 const SITE_LOGIN_PATH = '/__site-login';
@@ -177,7 +177,8 @@ ${wrong ? '<p class="notice">Mot de passe incorrect. · <span lang="en">Wrong pa
 <span lang="en" class="muted">Medical bills in the DR Congo paid by relatives abroad, straight to the partner hospital.</span></p></section>
 <p class="muted small center">© ${new Date().getFullYear()} Amani Consulting &amp; Investment SARL · Kinshasa, République démocratique du Congo ·
 <a href="mailto:info@amaniconsultinggroup.com">info@amaniconsultinggroup.com</a> ·
-<a href="/privacy.html">Politique de confidentialité · Privacy policy</a></p></main>
+<a href="/privacy.html">Politique de confidentialité · Privacy policy</a> ·
+<a href="/terms.html">Conditions d'utilisation · Terms of use</a></p></main>
 </body></html>`);
 }
 

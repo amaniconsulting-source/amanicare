@@ -418,7 +418,7 @@ const GUIDE_ICONS: Record<GuideRole, string[]> = {
   family: ['🔗', '📷', '🏥', '✅'],
   clinic: ['💬', '✅', '💰'],
 };
-const FAQ = ['cost', 'invite', 'time', 'clinic', 'held', 'failed', 'many', 'privacy', 'code'];
+const FAQ = ['cost', 'invite', 'time', 'clinic', 'held', 'failed', 'many', 'care', 'privacy', 'code'];
 const meta = (name: string) => document.querySelector<HTMLMetaElement>(`meta[name="${name}"]`)?.content || '';
 
 function guideSteps(role: GuideRole): string {
@@ -454,7 +454,7 @@ function supportHtml(): string {
 
 function faqHtml(): string {
   return `<div class="faq"><h2>${t('faq.title')}</h2>
-    ${FAQ.map((k) => `<details><summary>${t(`faq.${k}.q`)}</summary><p>${t(`faq.${k}.a`)}${k === 'privacy' ? ` <a href="/privacy.html${state.lang === 'en' ? '#en' : ''}">${t('privacy')}</a>` : ''}</p></details>`).join('')}
+    ${FAQ.map((k) => `<details><summary>${t(`faq.${k}.q`)}</summary><p>${t(`faq.${k}.a`)}${k === 'privacy' ? ` <a href="/privacy.html${state.lang === 'en' ? '#en' : ''}">${t('privacy')}</a>` : ''}${k === 'care' ? ` <a href="/terms.html${state.lang === 'en' ? '#en' : ''}">${t('terms')}</a>` : ''}</p></details>`).join('')}
     <details><summary>${t('faq.contact.q')}</summary><p>${t('faq.contact.a')}</p>${supportHtml()}</details>
   </div>`;
 }
@@ -865,7 +865,7 @@ function renderLogin(): void {
         ${faqHtml()}
       </section>
       <p class="muted small center">${t('login.footer')}</p>
-      <p class="muted small center legal">© ${new Date().getFullYear()} Amani Consulting &amp; Investment SARL · Kinshasa, ${t('legal.country')} · <a href="/privacy.html${state.lang === 'en' ? '#en' : ''}">${t('privacy')}</a></p>`;
+      <p class="muted small center legal">© ${new Date().getFullYear()} Amani Consulting &amp; Investment SARL · Kinshasa, ${t('legal.country')} · <a href="/privacy.html${state.lang === 'en' ? '#en' : ''}">${t('privacy')}</a> · <a href="/terms.html${state.lang === 'en' ? '#en' : ''}">${t('terms')}</a></p>`;
     wireGuide(app); wireChatLinks(app); wireNetworkLinks(app);
 
     if (s.step === 'phone') {
