@@ -24,7 +24,7 @@ const attempts = async (billId: string, kind: PaymentKind): Promise<number> =>
 
 const lockBill = (billId: string) => one<BillRow>('SELECT * FROM bills WHERE id = $1 FOR UPDATE', billId);
 
-export interface PayChoice { method: PayMethod; walletPhone: string | null }
+export interface PayChoice { method: PayMethod; walletPhone: string | null; termsVersion?: string | null }
 
 export async function startPayment(billId: string, payer: UserRow, how: PayChoice = { method: 'card', walletPhone: null }): Promise<{ paymentId: string; checkoutUrl: string | null; method: PayMethod }> {
   const partner = getPartner();
@@ -35,7 +35,9 @@ export async function startPayment(billId: string, payer: UserRow, how: PayChoic
     if (!b || b.payer_id !== payer.id) throw notFound();
     if (!['awaiting_payer', 'payment_failed'].includes(b.status)) throw new HttpError(409, 'not_payable');
     const p = await insertPayment(b.id, 'collection', b.total_usd + b.fee_usd, partner.name, (await attempts(b.id, 'collection')) + 1);
-    await run('UPDATE payments SET method = $1, wallet_phone = $2 WHERE id = $3', how.method, how.walletPhone, p.id);
+    await run('UPDATE payments SET method = $1, wallet_phone = $2, terms_version = $3, terms_accepted_at = CASE WHEN $3::text IS NULL THEN NULL ELSE now() END WHERE id = $4',
+      how.method, how.walletPhone, how.termsVersion ?? null, p.id);
+    if (how.termsVersion) await run('UPDATE users SET terms_version = $1, terms_accepted_at = now() WHERE id = $2', how.termsVersion, payer.id);
     p.method = how.method; p.wallet_phone = how.walletPhone;
     await setStatus(b.id, 'payment_pending');
     await event(b.id, payer.id, 'payment_started', `${round2(b.total_usd + b.fee_usd)} USD · ${how.method}`);

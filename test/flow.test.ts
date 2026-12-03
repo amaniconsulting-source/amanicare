@@ -15,6 +15,7 @@ process.env.MESSAGING = 'sandbox';
 process.env.ANTHROPIC_API_KEY = '';
 
 const { config } = await import('../server/config.js');
+const TERMS = config.termsVersion;
 const { openDb, closeDb, one, run } = await import('../server/db.js');
 const { migrate } = await import('../server/migrate.js');
 const { seedIfEmpty } = await import('../server/seed.js');
@@ -127,15 +128,28 @@ test('full payment flow', async () => {
   assert.ok(await one("SELECT 1 FROM messages WHERE to_phone = '+243810000001' AND body LIKE '%Josephine K.%'"));
 
   // Payer can't pay before the clinic confirms
-  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, {})).status, 409);
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS })).status, 409);
 
   // Clinic staff log in with the clinic's number and confirm
   await login(clinic, '+243810000001');
   assert.equal((await clinic('POST', `/api/bills/${bill.id}/confirm`, {})).data.bill.status, 'awaiting_payer');
 
+  // Paying needs the terms of use accepted, for the current version; nothing is started without it
+  const noTerms = await payer('POST', `/api/bills/${bill.id}/pay`, {});
+  assert.equal(noTerms.status, 400);
+  assert.equal(noTerms.data.error, 'terms_required');
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: '2000-01-01' })).data.error, 'terms_required');
+  assert.equal((await payer('GET', `/api/bills/${bill.id}`)).data.bill.status, 'awaiting_payer');
+  assert.equal((await payer('GET', '/api/me')).data.termsVersion, TERMS);
+
   // Payer pays through the sandbox checkout
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, {});
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS });
   assert.equal(pay.status, 200);
+  // Acceptance is kept with the payment (proof for disputes) and on the payer's account
+  const proof = (await one<{ terms_version: string; terms_accepted_at: Date | null }>('SELECT terms_version, terms_accepted_at FROM payments WHERE id = $1', pay.data.paymentId))!;
+  assert.equal(proof.terms_version, TERMS);
+  assert.ok(proof.terms_accepted_at);
+  assert.equal((await one<{ terms_version: string }>("SELECT u.terms_version FROM users u JOIN bills b ON b.payer_id = u.id WHERE b.id = $1", bill.id))!.terms_version, TERMS);
   assert.match(pay.data.checkoutUrl, /sandbox-checkout/);
   assert.equal((await payer('POST', `/api/sandbox/payments/${pay.data.paymentId}/complete`, { outcome: 'succeed' })).status, 200);
   await waitForStatus(bill.id, 'paid');
@@ -189,10 +203,10 @@ test('failed card payment can be retried', async () => {
   await login(clinic, '+243810000002');
   await clinic('POST', `/api/bills/${bill.id}/confirm`, {});
   // The payer chooses how to pay: an unknown method or a bad wallet number is refused.
-  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'paypal' })).data.error, 'invalid_pay_method');
-  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '0812' })).data.error, 'phone_country_code'); // too short to be a Congolese number
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'paypal' })).data.error, 'invalid_pay_method');
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '0812' })).data.error, 'phone_country_code'); // too short to be a Congolese number
   // First try: M-Pesa from a wallet number, refused on the phone.
-  const p1 = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243 81 555 0199' });
+  const p1 = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243 81 555 0199' });
   assert.equal(p1.data.method, 'mpesa');
   const sbx = (await payer('GET', `/api/sandbox/payments/${p1.data.paymentId}`)).data.payment;
   assert.equal(sbx.method, 'mpesa');
@@ -201,7 +215,7 @@ test('failed card payment can be retried', async () => {
   assert.equal((await payer('GET', `/api/bills/${bill.id}`)).data.bill.status, 'payment_failed');
   assert.match((await one<{ failure_reason: string }>('SELECT failure_reason FROM payments WHERE id = $1', p1.data.paymentId))!.failure_reason, /Mobile money/);
   // Second try: bank card (the default).
-  const p2 = await payer('POST', `/api/bills/${bill.id}/pay`, {});
+  const p2 = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS });
   assert.equal(p2.data.method, 'card');
   assert.notEqual(p2.data.paymentId, p1.data.paymentId);
   await payer('POST', `/api/sandbox/payments/${p2.data.paymentId}/complete`, { outcome: 'succeed' });
@@ -452,7 +466,7 @@ test('a relative in the DRC can send a bill before the invited relative abroad j
   const famView = (await fam('GET', `/api/bills/${created.data.bill.id}`)).data.bill;
   assert.equal(famView.payer.name, 'Sister Abroad');
   assert.equal(famView.waitingFor, undefined);
-  assert.equal((await abroad('POST', `/api/bills/${created.data.bill.id}/pay`, {})).status, 200);
+  assert.equal((await abroad('POST', `/api/bills/${created.data.bill.id}/pay`, { termsVersion: TERMS })).status, 200);
 });
 
 test('QA: a bill with a total of 0, or without a photo, is refused', async () => {
@@ -948,7 +962,7 @@ test('wrong hospital: a bill whose photo names another network hospital is held,
   assert.equal((await graceStaff('POST', `/api/bills/${bill.id}/confirm`, {})).data.bill.status, 'awaiting_payer');
 
   // Once a payment has started, the hospital can't change any more.
-  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' })).status, 200);
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' })).status, 200);
   assert.equal((await adm('POST', `/api/bills/${bill.id}/clinic`, { clinicId: espoir.id })).status, 409);
 });
 

@@ -179,6 +179,8 @@ a.link{color:var(--brand);font-size:14px;font-weight:600}
 .notice.reject{display:grid;gap:4px;margin:10px 0}
 label.radio{display:flex;gap:10px;align-items:flex-start;font-weight:400;padding:10px 12px;border:1px solid var(--line);border-radius:12px;margin-top:8px;cursor:pointer}
 label.radio input{width:auto;margin-top:3px}
+label.check{display:flex;gap:10px;align-items:flex-start;font-weight:400;color:var(--ink,inherit);margin:14px 0 4px;cursor:pointer}
+label.check input{width:auto;margin-top:3px;flex:none}
 [data-resend]{margin:6px 0}
 button.link.danger{background:none;border:0;color:var(--bad)}
 tr.inactive td{opacity:.65}

@@ -57,9 +57,9 @@ const NOTIFICATIONS = {
   },
   payerApprove: {
     texts: {
-      fr: (p) => `AmaniCare : ${p.clinic} a confirmé la facture de ${p.patient} (${p.amount}). Ouvrez l'application pour payer.`,
-      en: (p) => `AmaniCare: ${p.clinic} confirmed ${p.patient}'s bill (${p.amount}). Open the app to pay.`,
-      ln: (p) => `AmaniCare : ${p.clinic} endimi facture ya ${p.patient} (${p.amount}). Fungola application mpo na kofuta.`,
+      fr: (p) => `AmaniCare : ${p.clinic} a confirmé la facture de ${p.patient} (${p.amount}). Ouvrez l'application pour payer. Paiement soumis aux conditions d'utilisation : myamanicare.com/terms.html`,
+      en: (p) => `AmaniCare: ${p.clinic} confirmed ${p.patient}'s bill (${p.amount}). Open the app to pay. Payment subject to the terms of use: myamanicare.com/terms.html`,
+      ln: (p) => `AmaniCare : ${p.clinic} endimi facture ya ${p.patient} (${p.amount}). Fungola application mpo na kofuta. Kofuta esalemaka na mibeko ya kosalela : myamanicare.com/terms.html`,
     },
     template: { name: 'amanicare_bill_confirmed', languages: ['fr', 'en'], body: (p) => [p.clinic, p.patient, p.amount] },
   },

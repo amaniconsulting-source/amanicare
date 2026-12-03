@@ -55,7 +55,7 @@ router.post('/api/auth/verify', async ({ body, res }: Ctx) => {
     lang: isLang(body.lang) ? body.lang : 'fr',
   });
   res.setHeader('set-cookie', sessionCookie(await createSession(user.id)));
-  return { user: userView(user), idleMinutes: idleMinutesFor(user.role) };
+  return { user: userView(user), idleMinutes: idleMinutesFor(user.role), termsVersion: config.termsVersion };
 });
 
 router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
@@ -64,7 +64,7 @@ router.post('/api/auth/logout', async ({ req, res }: Ctx) => {
   return { ok: true };
 });
 
-router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user), idleMinutes: idleMinutesFor(user?.role) }));
+router.get('/api/me', async ({ user }: Ctx) => ({ user: userView(user), idleMinutes: idleMinutesFor(user?.role), termsVersion: config.termsVersion }));
 
 router.patch('/api/me', requireRole(), async ({ user, body }: AuthCtx) => {
   if (body.name !== undefined) await run('UPDATE users SET name = $1 WHERE id = $2', str(body.name, { min: 1, max: 80, name: 'name' }), user.id);
@@ -245,7 +245,9 @@ router.post('/api/bills/:id/pay', requireRole('payer'), async ({ user, params, b
   // Bank card (default) or mobile money: M-Pesa, Orange Money or Airtel Money, from a wallet number.
   const method = oneOf(body.method ?? 'card', PAY_METHODS, 'pay_method');
   const walletPhone = method === 'card' ? null : phone(body.walletPhone ?? user.phone);
-  return startPayment(params.id, user, { method, walletPhone });
+  // The payer must tick "I accept the terms of use" for the current version; kept with the payment as proof.
+  if (body.termsVersion !== config.termsVersion) throw new HttpError(400, 'terms_required');
+  return startPayment(params.id, user, { method, walletPhone, termsVersion: config.termsVersion });
 });
 router.post('/api/bills/:id/decline', requireRole('payer'), async ({ user, params }: AuthCtx) =>
   ({ bill: await view(await payerDecline(params.id, user), user) }));

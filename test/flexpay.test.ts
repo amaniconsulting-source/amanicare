@@ -43,6 +43,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 const { config } = await import('../server/config.js');
+const TERMS = config.termsVersion;
 const { openDb, closeDb, one } = await import('../server/db.js');
 const { migrate } = await import('../server/migrate.js');
 const { seedIfEmpty } = await import('../server/seed.js');
@@ -120,7 +121,7 @@ test('FlexPay: setup', async () => {
 test('FlexPay direct: mobile money straight into the hospital\'s own merchant account', async () => {
   const { bill, clinicId } = await confirmedBill('Centre Médical Espoir', '+243810000001', 1);
   assert.equal((await adm('PATCH', `/api/admin/clinics/${clinicId}`, { flexpayMerchant: 'CME001' })).status, 200);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'orange', walletPhone: '+243 89 555 0101' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'orange', walletPhone: '+243 89 555 0101' });
   assert.equal(pay.status, 200, JSON.stringify(pay.data));
   assert.equal(pay.data.checkoutUrl, null); // mobile money: approved on the phone, no page
   const req = calls.at(-1)!;
@@ -164,7 +165,7 @@ test('FlexPay direct: mobile money straight into the hospital\'s own merchant ac
 test('FlexPay through AmaniCare: card payment, then payout to the hospital\'s wallet', async () => {
   const { bill, clinicId } = await confirmedBill('Polyclinique La Grâce', '+243810000003', 2);
   await adm('PATCH', `/api/admin/clinics/${clinicId}`, { payoutPhone: '+243 81 000 7710' });
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.match(pay.data.checkoutUrl, /^https:\/\/test\.flexpaie\.com\/gwvisa\//);
   const req = calls.at(-1)!;
   assert.equal(req.url, 'https://test.flexpaie.com/api/rest/v1/paymentService'); // cards use the same service, type 2
@@ -192,7 +193,7 @@ test('FlexPay through AmaniCare: card payment, then payout to the hospital\'s wa
 
 test('FlexPay: a bank-only hospital without a merchant code needs an operator', async () => {
   const { bill } = await confirmedBill('Clinique Bonne Santé', '+243810000002', 3);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243815550199' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243815550199' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   txs.get(order)!.status = '0';
   await callback({ code: '0', reference: pay.data.paymentId, orderNumber: order });
@@ -203,17 +204,17 @@ test('FlexPay: a bank-only hospital without a merchant code needs an operator', 
 
 test('FlexPay: a refused mobile-money payment can be tried again', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 4);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'airtel', walletPhone: '+243975550101' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'airtel', walletPhone: '+243975550101' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   txs.get(order)!.status = '1';
   await callback({ code: '1', reference: pay.data.paymentId, orderNumber: order, message: 'Solde insuffisant' });
   await waitFor(payer, bill.id, 'payment_failed');
-  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' })).status, 200);
+  assert.equal((await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' })).status, 200);
 });
 
 test('FlexPaie: a success for a different amount does not settle the bill', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 5);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243815550188' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243815550188' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   Object.assign(txs.get(order)!, { status: '0', amount: '1.0' });
   await callback({ code: '0', reference: pay.data.paymentId, orderNumber: order });
@@ -232,7 +233,7 @@ test('FlexPaie: a refunded or cancelled payment counts as not paid', async () =>
   const { flexpayStatus } = await import('../server/payments/flexpay.js');
   assert.deepEqual(['0', '1', '2', '3', '4', '5', ''].map(flexpayStatus), ['succeeded', 'failed', 'pending', 'failed', 'failed', 'failed', 'pending']);
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 6);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243815550177' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243815550177' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   txs.get(order)!.status = '4';
   await callback({ code: '1', reference: pay.data.paymentId, orderNumber: order });
@@ -243,7 +244,7 @@ test('FlexPaie: a refunded or cancelled payment counts as not paid', async () =>
 
 test('FlexPaie card: back through "cancel", the attempt ends; a late confirmation still counts', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 7);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal(pay.status, 200);
   // FlexPaie still says pending (no callback came): a plain check changes nothing yet.
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/refresh`, {})).data.bill.status, 'payment_pending');
@@ -264,7 +265,7 @@ test('FlexPaie card: back through "cancel", the attempt ends; a late confirmatio
 
 test('FlexPaie: a pending payment is settled when the payer\'s page asks again', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 8);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243815550166' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243815550166' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   txs.get(order)!.status = '0'; // paid, but FlexPaie's callback never came
   const r = await payer('POST', `/api/bills/${bill.id}/payment/refresh`, {});
@@ -275,7 +276,7 @@ test('FlexPaie: a pending payment is settled when the payer\'s page asks again',
 test('FlexPaie: a stuck payment can be given up after 5 minutes, and ends by itself after 15', async () => {
   const { run } = await import('../server/db.js');
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 9);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   let view = (await payer('GET', `/api/bills/${bill.id}`)).data.bill;
   assert.deepEqual(view.pending, { method: 'card', minutes: 0 });
   // Too early: "try again" waits (the payment may still be going through).
@@ -283,7 +284,7 @@ test('FlexPaie: a stuck payment can be given up after 5 minutes, and ends by its
   await run("UPDATE payments SET created_at = now() - interval '6 minutes' WHERE id = $1", pay.data.paymentId);
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'retry' })).data.bill.status, 'payment_failed');
   // Paying again works; this time the payer just walks away, and the page's own check ends it after 15 minutes.
-  const again = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'orange', walletPhone: '+243895550144' });
+  const again = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'orange', walletPhone: '+243895550144' });
   assert.equal(again.status, 200);
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/refresh`, {})).data.bill.status, 'payment_pending');
   await run("UPDATE payments SET created_at = now() - interval '16 minutes' WHERE id = $1", again.data.paymentId);
@@ -295,11 +296,11 @@ test('never charged twice: paying again first re-checks the attempt given up, an
   // 1. The payer cancels on the card page, but the payment went through after all (no callback).
   //    Paying again is refused and the first payment counts.
   const first = await confirmedBill('Centre Médical Espoir', '+243810000001', 10);
-  const p1 = await payer('POST', `/api/bills/${first.bill.id}/pay`, { method: 'card' });
+  const p1 = await payer('POST', `/api/bills/${first.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal((await payer('POST', `/api/bills/${first.bill.id}/payment/refresh`, { result: 'cancel' })).data.bill.status, 'payment_failed');
   txs.get([...txs.entries()].find(([, t]) => t.reference === p1.data.paymentId)![0])!.status = '0';
   const before = calls.length;
-  const again = await payer('POST', `/api/bills/${first.bill.id}/pay`, { method: 'card' });
+  const again = await payer('POST', `/api/bills/${first.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal(again.status, 409);
   assert.equal(again.data.error, 'already_paid');
   assert.equal(calls.length, before); // nothing new was sent to FlexPaie
@@ -308,9 +309,9 @@ test('never charged twice: paying again first re-checks the attempt given up, an
   // 2. Cancelled, paid again successfully, then the first one turns out to have gone through too:
   //    no second payout, the bill says so, and the admin is told to refund.
   const second = await confirmedBill('Centre Médical Espoir', '+243810000001', 11);
-  const a = await payer('POST', `/api/bills/${second.bill.id}/pay`, { method: 'card' });
+  const a = await payer('POST', `/api/bills/${second.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   await payer('POST', `/api/bills/${second.bill.id}/payment/refresh`, { result: 'cancel' });
-  const b = await payer('POST', `/api/bills/${second.bill.id}/pay`, { method: 'card' });
+  const b = await payer('POST', `/api/bills/${second.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal(b.status, 200);
   const orderB = [...txs.entries()].find(([, t]) => t.reference === b.data.paymentId)![0];
   txs.get(orderB)!.status = '0';
@@ -329,13 +330,13 @@ test('never charged twice: paying again first re-checks the attempt given up, an
 
 test('FlexPaie card: back with the browser\'s Back button ends the attempt like Cancel', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 12);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'back' })).data.bill.status, 'payment_failed');
   const p = await one<{ failure_reason: string; ended_by_app: number }>('SELECT failure_reason, ended_by_app FROM payments WHERE id = $1', pay.data.paymentId);
   assert.match(p!.failure_reason, /Back button/);
   assert.equal(p!.ended_by_app, 1);
   // Mobile money has no page to leave: "back" changes nothing there.
-  const mm = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'mpesa', walletPhone: '+243815550155' });
+  const mm = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'mpesa', walletPhone: '+243815550155' });
   assert.equal(mm.status, 200);
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'back' })).data.bill.status, 'payment_pending');
 });
@@ -343,7 +344,7 @@ test('FlexPaie card: back with the browser\'s Back button ends the attempt like 
 test('FlexPaie card: back through "approve", the payment is never given up; a misread return is recovered', async () => {
   const { run } = await import('../server/db.js');
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 13);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   // Approved on the card page, FlexPaie's status check still says pending.
   let v = (await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'approve' })).data.bill;
   assert.equal(v.status, 'payment_pending');
@@ -359,7 +360,7 @@ test('FlexPaie card: back through "approve", the payment is never given up; a mi
 
   // The return was misread as "back" (ended), but FlexPaie had accepted it: the next check recovers it.
   const second = await confirmedBill('Centre Médical Espoir', '+243810000001', 14);
-  const p2 = await payer('POST', `/api/bills/${second.bill.id}/pay`, { method: 'card' });
+  const p2 = await payer('POST', `/api/bills/${second.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   assert.equal((await payer('POST', `/api/bills/${second.bill.id}/payment/refresh`, { result: 'back' })).data.bill.status, 'payment_failed');
   txs.get([...txs.entries()].find(([, t]) => t.reference === p2.data.paymentId)![0])!.status = '0';
   await payer('POST', `/api/bills/${second.bill.id}/payment/refresh`, {});
@@ -369,7 +370,7 @@ test('FlexPaie card: back through "approve", the payment is never given up; a mi
 test('FlexPaie: the background sweep settles payments nobody is looking at', async () => {
   const { sweepPayments } = await import('../server/payments/flow.js');
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 15);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'back' }); // misread: ended
   txs.get([...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0])!.status = '0';
   await sweepPayments();
@@ -378,7 +379,7 @@ test('FlexPaie: the background sweep settles payments nobody is looking at', asy
 
 test('admin: check a payment with FlexPaie, or mark it received after checking the dashboard', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 16);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'back' });
   assert.equal((await payer('POST', `/api/bills/${bill.id}/payment/check`, {})).status, 404); // not a payer route
   assert.equal((await payer('POST', `/api/admin/payments/${pay.data.paymentId}/check`, {})).status, 403);
@@ -391,7 +392,7 @@ test('admin: check a payment with FlexPaie, or mark it received after checking t
 
   // FlexPaie's status service says nothing useful, but its dashboard shows it closed: the admin records it.
   const other = await confirmedBill('Centre Médical Espoir', '+243810000001', 17);
-  const p2 = await payer('POST', `/api/bills/${other.bill.id}/pay`, { method: 'card' });
+  const p2 = await payer('POST', `/api/bills/${other.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   await payer('POST', `/api/bills/${other.bill.id}/payment/refresh`, { result: 'back' });
   assert.equal((await adm('POST', `/api/admin/payments/${p2.data.paymentId}/received`, {})).status, 400); // note required
   assert.equal((await adm('POST', `/api/admin/payments/${p2.data.paymentId}/received`, { note: 'clos dans FlexPaie' })).data.status, 'succeeded');
@@ -402,7 +403,7 @@ test('admin: check a payment with FlexPaie, or mark it received after checking t
 test('FlexPaie card: the status is also asked under the card gateway\'s own order number', async () => {
   const { run } = await import('../server/db.js');
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 18);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   // As in production: the card page lives under another id, and only that id knows the result.
   await run("UPDATE payments SET checkout_url = 'https://gwvisa.flexpay.cd/checkout/9b8e3a61a9530fe41cf50a6cf9d30c38' WHERE id = $1", pay.data.paymentId);
   txs.set('9b8e3a61a9530fe41cf50a6cf9d30c38', { reference: pay.data.paymentId, status: '0', merchant: 'AMANICARE', kind: 'card', body: { amount: (bill.totalUsd + bill.feeUsd).toFixed(2), currency: 'USD' } });
@@ -412,7 +413,7 @@ test('FlexPaie card: the status is also asked under the card gateway\'s own orde
 
 test('FlexPaie: the check API names its own order number as "reference" (as in production)', async () => {
   const { bill } = await confirmedBill('Centre Médical Espoir', '+243810000001', 19);
-  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { method: 'card' });
+  const pay = await payer('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   await payer('POST', `/api/bills/${bill.id}/payment/refresh`, { result: 'back' });
   const order = [...txs.entries()].find(([, t]) => t.reference === pay.data.paymentId)![0];
   Object.assign(txs.get(order)!, { status: '0', reference: order }); // FlexPaie's real answer
@@ -420,7 +421,7 @@ test('FlexPaie: the check API names its own order number as "reference" (as in p
   await waitFor(payer, bill.id, 'paid');
   // Someone else's order number still doesn't count.
   const other = await confirmedBill('Centre Médical Espoir', '+243810000001', 20);
-  const p2 = await payer('POST', `/api/bills/${other.bill.id}/pay`, { method: 'card' });
+  const p2 = await payer('POST', `/api/bills/${other.bill.id}/pay`, { termsVersion: TERMS, method: 'card' });
   const o2 = [...txs.entries()].find(([, t]) => t.reference === p2.data.paymentId)![0];
   Object.assign(txs.get(o2)!, { status: '0', reference: 'SOMEONEELSE' });
   await payer('POST', `/api/bills/${other.bill.id}/payment/refresh`, {});

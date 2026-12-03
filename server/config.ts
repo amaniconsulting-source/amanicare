@@ -47,6 +47,8 @@ export const config = {
   // Families and payers (their own phones) / hospital staff and admins (shared desk computers, many patients).
   idleMinutes: minutes(env.IDLE_MINUTES, 20),
   idleMinutesStaff: minutes(env.IDLE_MINUTES_STAFF, 15),
+  // Version of public/terms.html (its effective date). Change it when the terms change: payers must accept the new one.
+  termsVersion: '2026-12-03',
 
   // Shows the OTP code in the API response. NEVER enable in production.
   otpDev: bool(env.OTP_DEV, env.NODE_ENV !== 'production'),

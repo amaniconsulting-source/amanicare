@@ -160,6 +160,7 @@ async function api<T = any>(method: string, path: string, body?: unknown): Promi
   checkVersion(res.headers.get('x-app-version'));
   const data = await res.json().catch(() => ({}));
   if (typeof data.idleMinutes === 'number') idleMinutes = data.idleMinutes;
+  if (typeof data.termsVersion === 'string') termsVersion = data.termsVersion;
   if (res.status === 401 && data.error === 'login_required' && state.me) { logout('idle'); }
   if (!res.ok) throw new ApiError(data.error, res.status, data.message);
   return data as T;
@@ -346,7 +347,7 @@ const WALLETS = ['mpesa', 'orange', 'airtel'] as const;
 // and their names in PAY_LOGOS. An option without a logo shows its name only (no broken image).
 const PAY_LOGOS = new Set<string>(['card', 'mobile']); // from FlexPaie's payment page (27 Nov 2026)
 const payLogo = (k: string) => (PAY_LOGOS.has(k) ? `<img class="paylogo" src="/img/pay/${k}.png" alt="">` : '');
-function payDialog(amount: string, bill?: Bill): Promise<{ method: string; walletPhone?: string } | null> {
+function payDialog(amount: string, bill?: Bill): Promise<{ method: string; walletPhone?: string; termsVersion: string } | null> {
   return new Promise((resolve) => {
     let done = false;
     const myPhone = me().phone || '';
@@ -372,16 +373,21 @@ function payDialog(amount: string, bill?: Bill): Promise<{ method: string; walle
       <p class="muted small paysecure">${t('pay.securedBy')} <img src="/img/pay/flexpaie.png" alt="FlexPaie"></p>
       <p class="muted small">${t('pay.cardPrivacy')}</p>
       <p class="muted small">🔒 ${t('pay.neverAsk')}</p>
-      <div class="row"><button class="secondary grow" data-close>${t('cancel')}</button><button class="grow" id="payOk">${t('pay.continue')}</button></div>`, (sheet) => {
+      <p class="notice info small">${t('pay.role')}</p>
+      <label class="check small"><input type="checkbox" id="payTerms"> <span>${t('pay.acceptTerms', { link: `<a href="/terms.html${state.lang === 'en' ? '#en' : ''}" target="_blank" rel="noopener">${t('terms')}</a>` })}</span></label>
+      <div class="row"><button class="secondary grow" data-close>${t('cancel')}</button><button class="grow" id="payOk" disabled>${t('pay.continue')}</button></div>`, (sheet) => {
+      const terms = $<HTMLInputElement>('#payTerms', sheet);
+      terms.onchange = () => { $<HTMLButtonElement>('#payOk', sheet).disabled = !terms.checked; };
       const picked = () => $<HTMLInputElement>('input[name="how"]:checked', sheet).value;
       const needsWallet = (m: string) => m === 'mobile';
       $$<HTMLInputElement>('input[name="how"]', sheet).forEach((r) => (r.onchange = () => $('#walletBox', sheet).classList.toggle('hidden', !needsWallet(picked()))));
       $('#payOk', sheet).onclick = () => {
         const method = picked();
         const walletPhone = readPhone('walletPhone', sheet);
+        if (!terms.checked) { terms.focus(); return; }
         if (needsWallet(method) && !walletPhone) { $('#walletPhone', sheet).focus(); return; }
         done = true; closeModal();
-        resolve(needsWallet(method) ? { method: $<HTMLSelectElement>('#walletOp', sheet).value, walletPhone } : { method });
+        resolve(needsWallet(method) ? { method: $<HTMLSelectElement>('#walletOp', sheet).value, walletPhone, termsVersion } : { method, termsVersion });
       };
       $$('[data-close]', sheet).forEach((b) => b.addEventListener('click', () => { if (!done) resolve(null); }));
     });
@@ -1866,6 +1872,8 @@ async function liveTick(): Promise<void> {
 // same limit on its side, so a phone left asleep is logged out too. Their screen (tab) is kept for when they
 // log back in.
 let idleMinutes = 20;
+// Version of the terms of use the payer accepts when paying (from the server).
+let termsVersion = '';
 const ACTIVE_KEY = 'amc_last_active';
 const WARN_MS = 2 * 60_000;
 let activeAt = Date.now();
