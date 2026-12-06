@@ -6,7 +6,9 @@ import * as Sentry from '@sentry/node';
 import { one, all, run, tx, audit } from '../db.js';
 import { getPartner, type PaymentUpdate } from './partners.js';
 import { getBill, setStatus, event, notifyFamily } from '../bills.js';
-import { notify } from '../messaging/index.js';
+import { notifyLater } from '../messaging/index.js';
+import { dispatch, registerJob } from '../jobs.js';
+import { config } from '../config.js';
 import { HttpError, notFound } from '../http.js';
 import { round2 } from '../screening.js';
 import type { BillRow, ClinicRow, PaymentKind, PaymentRow, PayMethod, UserRow } from '../types.js';
@@ -58,6 +60,16 @@ export async function startPayment(billId: string, payer: UserRow, how: PayChoic
   }
 }
 
+// Queued payouts (JOBS_MODE=queue) run once: never retried automatically.
+registerJob('payout', ({ billId }: { billId: string }) => startPayout(billId));
+
+/** Pays the hospital once a collection succeeded: straight away (inline) or through the job queue.
+ *  In queue mode the bill shows "paying the hospital" at once, so the payer never sees "pending" after paying. */
+async function queuePayout(billId: string, collectionId: string): Promise<void> {
+  if (config.jobsMode === 'queue') await setStatus(billId, 'paying_out');
+  await dispatch('payout', { billId }, { dedupeKey: 'payout:' + collectionId, maxAttempts: 1 });
+}
+
 export async function startPayout(billId: string, actorId: string | null = null): Promise<void> {
   const partner = getPartner();
   const { bill, clinic, payment, collection } = await tx(async () => {
@@ -106,7 +118,7 @@ export async function applyPaymentUpdate({ paymentId, partnerRef, status, reason
   if (payment.kind === 'collection') {
     if (status === 'succeeded') {
       await event(bill.id, null, 'payment_received', payment.partner_ref || '');
-      await startPayout(bill.id);
+      await queuePayout(bill.id, payment.id);
     } else {
       await setStatus(bill.id, 'payment_failed');
       await event(bill.id, null, 'payment_failed', reason || '');
@@ -117,7 +129,7 @@ export async function applyPaymentUpdate({ paymentId, partnerRef, status, reason
       await event(bill.id, null, 'paid_to_clinic', payment.partner_ref || '');
       const clinic = (await one<ClinicRow>('SELECT * FROM clinics WHERE id = $1', bill.clinic_id))!;
       if (clinic.whatsapp_phone) {
-        await notify('clinicPaid', { to: clinic.whatsapp_phone, kind: 'clinic_paid', lang: 'fr', params: {
+        await notifyLater('clinicPaid', { to: clinic.whatsapp_phone, kind: 'clinic_paid', lang: 'fr', params: {
           amount: `$${round2(bill.total_usd).toFixed(2)}`, account: clinic.payout_account, ref: payment.partner_ref, patient: bill.patient_name } });
       }
       await notifyFamily(bill, 'paid');
@@ -148,7 +160,7 @@ async function lateSuccess(payment: PaymentRow): Promise<PaymentRow> {
   const other = await one("SELECT 1 FROM payments WHERE bill_id = $1 AND kind = 'collection' AND id <> $2 AND status IN ('pending','succeeded')", bill.id, payment.id);
   if (bill.status === 'payment_failed' && !other) {
     await event(bill.id, null, 'payment_received', payment.partner_ref || '');
-    await startPayout(bill.id);
+    await queuePayout(bill.id, payment.id);
   } else {
     await audit(null, 'late_payment_refund', `${bill.ref}: ${payment.partner_ref} confirmed after the bill moved on (${bill.status}); refund one payment`);
     await event(bill.id, null, 'double_payment', `${round2(payment.amount_usd).toFixed(2)} USD · ${payment.partner_ref || ''}`);

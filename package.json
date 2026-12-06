@@ -15,7 +15,8 @@
     "dev": "npm run build && node --import ./dist/server/instrument.js --watch dist/server/index.js",
     "pretest": "npm run build",
     "test": "node --test \"dist/test/**/*.test.js\"",
-    "demo:reset": "node dist/server/demo.js"
+    "demo:reset": "node dist/server/demo.js",
+    "worker": "node --import ./dist/server/instrument.js dist/server/worker.js"
   },
   "license": "UNLICENSED",
   "dependencies": {

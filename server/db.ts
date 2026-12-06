@@ -39,6 +39,8 @@ export type Param = unknown;
 type Queryable = pg.Pool | pg.PoolClient;
 
 let pool: pg.Pool | null = null;
+let readPool: pg.Pool | null = null; // DATABASE_READ_URL: a read-only copy for reports (optional)
+let openSchema = '';
 const txClient = new AsyncLocalStorage<pg.PoolClient>();
 
 export interface DbOptions {
@@ -53,6 +55,7 @@ const SCHEMA_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 export function openDb(opts: DbOptions = {}): pg.Pool {
   const schema = opts.schema ?? config.databaseSchema;
   if (schema && !SCHEMA_NAME.test(schema)) throw new Error(`Invalid DATABASE_SCHEMA: ${schema}`);
+  openSchema = schema;
   pool = new pg.Pool({
     ...connectionConfig(opts.connectionString ?? config.databaseUrl),
     max: opts.max ?? config.databasePoolMax,
@@ -70,9 +73,33 @@ export function getPool(): pg.Pool {
 }
 
 export async function closeDb(): Promise<void> {
-  const p = pool;
-  pool = null;
+  const p = pool, r = readPool;
+  pool = null; readPool = null;
   if (p) await p.end();
+  if (r) await r.end();
+}
+
+/** Reports and admin lists: read from the read-only copy when DATABASE_READ_URL is set, else the main
+ *  database. The copy can be a second or two behind, so never use it for anything payments decide on. */
+function reader(): Queryable {
+  if (!config.databaseReadUrl || txClient.getStore()) return q();
+  if (!readPool) {
+    readPool = new pg.Pool({
+      ...connectionConfig(config.databaseReadUrl),
+      max: config.databasePoolMax,
+      connectionTimeoutMillis: 15_000,
+      ...(config.databaseSsl ? { ssl: { rejectUnauthorized: true } } : {}),
+      ...(openSchema ? { options: `-c search_path=${openSchema}` } : {}),
+    });
+    readPool.on('error', (e) => console.error('[db] read copy idle client error:', e.message));
+  }
+  return readPool;
+}
+export async function readOne<T = Record<string, any>>(sql: string, ...params: Param[]): Promise<T | undefined> {
+  return (await reader().query(sql, params)).rows[0] as T | undefined;
+}
+export async function readAll<T = Record<string, any>>(sql: string, ...params: Param[]): Promise<T[]> {
+  return (await reader().query(sql, params)).rows as T[];
 }
 
 const q = (): Queryable => txClient.getStore() ?? getPool();
@@ -116,4 +143,19 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
 export async function audit(actorId: string | null | undefined, action: string, detail: unknown = ''): Promise<void> {
   await run('INSERT INTO audit(actor_id, action, detail) VALUES($1, $2, $3)', actorId ?? null, action,
     typeof detail === 'string' ? detail : JSON.stringify(detail));
+}
+
+/** Runs fn only if no other server is running the same task right now (Postgres advisory lock).
+ *  With several servers, periodic work (payment checks, upkeep, the job queue's housekeeping)
+ *  then runs once, not once per server. Returns false when another server holds the lock. */
+export async function runExclusive(name: string, fn: () => Promise<void>): Promise<boolean> {
+  const client = await getPool().connect();
+  try {
+    const r = await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', ['amanicare:' + name]);
+    if (!r.rows[0].ok) return false;
+    try { await fn(); } finally { await client.query('SELECT pg_advisory_unlock(hashtext($1))', ['amanicare:' + name]).catch(() => {}); }
+    return true;
+  } finally {
+    client.release();
+  }
 }

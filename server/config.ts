@@ -34,6 +34,22 @@ export const config = {
   databaseSchema: env.DATABASE_SCHEMA || '',
   databaseSsl: bool(env.DATABASE_SSL, false),
   databasePoolMax: Number(env.DATABASE_POOL_MAX || 10),
+  // ---- Growth settings (see docs/SCALING.md). The defaults suit one server. ----
+  // Optional read-only copy of the database (Neon read replica) for admin lists and reports.
+  databaseReadUrl: env.DATABASE_READ_URL || '',
+  // memory: abuse limits counted per server. database: shared by every server (needed with 2+ servers).
+  rateLimitStore: (env.RATE_LIMIT_STORE === 'database' ? 'database' : 'memory') as 'memory' | 'database',
+  // inline: bill reading, messages and payouts run straight away, as today. queue: they go through the
+  // background job queue, with automatic retries (recommended once volume grows).
+  jobsMode: (env.JOBS_MODE === 'queue' ? 'queue' : 'inline') as 'inline' | 'queue',
+  // Whether this server also processes queued jobs. Turn it off on web servers once a separate worker runs.
+  worker: bool(env.WORKER, true),
+  // How many queued jobs one server processes at the same time.
+  workerConcurrency: Math.max(1, Number(env.WORKER_CONCURRENCY || 4)),
+  // Most recent bills shown in a hospital's, payer's or family's list (older ones stay in the database).
+  billListLimit: Math.max(50, Number(env.BILL_LIST_LIMIT || 500)),
+  // Rows per page in admin lists.
+  adminPageSize: Math.min(500, Math.max(10, Number(env.ADMIN_PAGE_SIZE || 100))),
   // Only for bill photos saved on disk by earlier versions; new photos are stored in the database.
   uploadDir: env.UPLOAD_DIR || 'data/uploads',
   // Password-protects the whole site (browser login box) while testing online, e.g. with OTP_DEV=1.

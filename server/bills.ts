@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { one, all, run, tx, getSetting, audit } from './db.js';
 import { screenBill, wasEdited, mustReview, bestClinicMatch, DEFAULT_SETTINGS, feeFor, round2, type ScreeningSettings, type Reason, type ScreenInput, type ScreenResult } from './screening.js';
 import { extractBill } from './ai.js';
-import { notify, send } from './messaging/index.js';
+import { notify, notifyLater, send } from './messaging/index.js';
 import { bad, forbidden, notFound, HttpError, str, num, oneOf, type Body } from './http.js';
 import type { AiBill, BillItem, BillRow, BillStatus, ClinicRow, DraftRow, Price, PriceRow, UserRow } from './types.js';
 
@@ -181,13 +181,13 @@ const STATUS_WORDS: Record<string, Record<string, string>> = {
 export async function notifyFamily(bill: BillRow, statusKey: string): Promise<void> {
   const fam = await one<UserRow>('SELECT * FROM users WHERE id = $1', bill.family_id);
   const words = STATUS_WORDS[statusKey];
-  if (fam && words) await notify('familyUpdate', { to: fam.phone, kind: 'family_update', lang: fam.lang, params: { patient: bill.patient_name, status: words[fam.lang] || words.fr } });
+  if (fam && words) await notifyLater('familyUpdate', { to: fam.phone, kind: 'family_update', lang: fam.lang, params: { patient: bill.patient_name, status: words[fam.lang] || words.fr } });
 }
 async function notifyPayer(bill: BillRow): Promise<void> {
   if (!bill.payer_id) return; // still waiting for the invited relative: told when they accept
   const payer = await one<UserRow>('SELECT * FROM users WHERE id = $1', bill.payer_id);
   const clinic = await getClinic(bill.clinic_id);
-  if (payer) await notify('payerApprove', { to: payer.phone, kind: 'payer_approve', lang: payer.lang, params: { clinic: clinic?.name, patient: bill.patient_name, amount: fmtUsd(bill.total_usd) } });
+  if (payer) await notifyLater('payerApprove', { to: payer.phone, kind: 'payer_approve', lang: payer.lang, params: { clinic: clinic?.name, patient: bill.patient_name, amount: fmtUsd(bill.total_usd) } });
 }
 
 // ---------- Rejection reasons ----------
@@ -370,9 +370,9 @@ export function canView(user: UserRow | null, bill: BillRow | undefined): bill i
 export async function listBillsFor(user: UserRow) {
   const q: Record<UserRow['role'], [string, ...unknown[]]> = {
     admin: ['SELECT * FROM bills ORDER BY created_at DESC LIMIT 50'],
-    payer: ['SELECT * FROM bills WHERE payer_id = $1 ORDER BY created_at DESC', user.id],
-    family: ['SELECT * FROM bills WHERE family_id = $1 ORDER BY created_at DESC', user.id],
-    clinic: ["SELECT * FROM bills WHERE clinic_id = $1 AND status != 'review' ORDER BY created_at DESC", user.clinic_id],
+    payer: ['SELECT * FROM bills WHERE payer_id = $1 ORDER BY created_at DESC LIMIT $2', user.id, config.billListLimit],
+    family: ['SELECT * FROM bills WHERE family_id = $1 ORDER BY created_at DESC LIMIT $2', user.id, config.billListLimit],
+    clinic: ["SELECT * FROM bills WHERE clinic_id = $1 AND status != 'review' ORDER BY created_at DESC LIMIT $2", user.clinic_id, config.billListLimit],
   };
   const [sql, ...params] = q[user.role];
   const bills = await all<BillRow>(sql, ...params);

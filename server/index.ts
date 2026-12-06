@@ -7,10 +7,11 @@ import { join, normalize, extname, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Sentry from '@sentry/node';
 import { config } from './config.js';
-import { openDb } from './db.js';
+import { openDb, runExclusive } from './db.js';
+import { startWorker } from './jobs.js';
 import { migrate } from './migrate.js';
 import { router } from './api.js';
-import { limit, clientIp } from './limits.js';
+import { limit, clientIp, pruneLimits } from './limits.js';
 import './support.js'; // adds the customer-service routes
 import { readBody, sendJson, parseCookies, HttpError, type Body, type Ctx } from './http.js';
 import { currentUser } from './auth.js';
@@ -186,7 +187,7 @@ async function handleSiteLogin(req: IncomingMessage, res: ServerResponse): Promi
   const form = new URLSearchParams((await readBody(req, 10_000)).toString('utf8'));
   const next = safeNext(form.get('next'));
   // Guessing the password: 10 tries per address per 15 minutes, 200 per hour overall.
-  try { limit('site-pw:' + clientIp(req), 10, 15 * 60_000); limit('site-pw-all', 200, 3600_000); }
+  try { await limit('site-pw:' + clientIp(req), 10, 15 * 60_000); await limit('site-pw-all', 200, 3600_000); }
   catch { res.writeHead(429, { 'content-type': 'text/plain; charset=utf-8', 'retry-after': '900' }); res.end('Trop d\'essais. Réessayez dans 15 minutes.'); return; }
   if (!same(form.get('password') || '', config.sitePassword)) return sitePasswordPage(res, next, true);
   res.writeHead(303, {
@@ -276,7 +277,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (config.otpDev) console.log('OTP_DEV is on: login codes are shown in the app. Turn it off in production.');
   });
   // Payments the partner hasn't reported on (missed callback, misread return link): asked about every 2 minutes.
-  const sweep = () => sweepPayments().catch((e) => console.warn('[payments] sweep:', (e as Error).message));
+  // With several servers, only one runs it at a time; the same pass also clears expired abuse-limit counters.
+  const sweep = () => runExclusive('sweep', async () => { await sweepPayments(); await pruneLimits(); })
+    .catch((e) => console.warn('[payments] sweep:', (e as Error).message));
   setTimeout(sweep, 15_000);
   setInterval(sweep, 120_000).unref();
+  // JOBS_MODE=queue: this server also processes queued jobs, unless WORKER=0 (a separate worker runs them).
+  if (config.jobsMode === 'queue' && config.worker) startWorker();
+  console.log(`Growth: limits ${config.rateLimitStore} · jobs ${config.jobsMode}${config.jobsMode === 'queue' ? (config.worker ? ' (worker here)' : ' (separate worker)') : ''} · db pool ${config.databasePoolMax}${config.databaseReadUrl ? ' · read replica on' : ''}`);
 }

@@ -4,7 +4,7 @@ import { canonicalCommune, KINSHASA_COMMUNES } from './communes.js';
 import { randomUUID, randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { config } from './config.js';
-import { one, all, run, tx, audit, setSetting } from './db.js';
+import { one, all, run, tx, audit, setSetting, readOne, readAll } from './db.js';
 import { Router, HttpError, bad, notFound, forbidden, str, num, oneOf, phone, pageOf, type AuthCtx, type Body, type Ctx } from './http.js';
 import { requestOtp, verifyOtp, createSession, sessionCookie, destroySession, findOrCreateUser, requireRole, idleMinutesFor } from './auth.js';
 import { createDraft, createBill, clinicDecision, reviewDecision, changeClinic, payerDecline, resendToClinic, hospitalReason, listBillsFor, listAllBills, billsStamp, view, canView, getBill, settings, prices, STATUSES, attachWaitingBills, notifyPayerOf } from './bills.js';
@@ -32,7 +32,7 @@ router.post('/api/auth/request-otp', async ({ body, req }: Ctx) => {
   const p = phone(body.phone);
   // Besides 5 codes per number per hour: per address, and overall, so nobody can make us send
   // codes to thousands of numbers (each WhatsApp/SMS code costs money).
-  if (config.production) { limit('otp-ip:' + clientIp(req), 15, 3600_000); limit('otp-all', 500, 3600_000); }
+  if (config.production) { await limit('otp-ip:' + clientIp(req), 15, 3600_000); await limit('otp-all', 500, 3600_000); }
   if (await one('SELECT 1 FROM users WHERE phone = $1 AND active = 0', p)) throw new HttpError(403, 'account_disabled');
   return requestOtp(p, lang);
 });
@@ -132,7 +132,7 @@ router.post('/api/invites/:code/renew', requireRole('payer', 'family'), async ({
 
 router.post('/api/invites/accept', requireRole('payer', 'family'), async ({ user, body }: AuthCtx) => {
   // Invitation codes are short (typed by hand): limit tries so they can't be guessed.
-  limit('invite-try:' + user.id, 10, 15 * 60_000);
+  await limit('invite-try:' + user.id, 10, 15 * 60_000);
   const code = str(body.code, { min: 6, max: 6, name: 'code' }).toUpperCase();
   const inv = await tx(async () => {
     // Lock the invite so it can only be used once, even with two taps at the same moment.
@@ -256,9 +256,9 @@ router.post('/api/bills/:id/retry-payout', requireRole('admin'), async ({ user, 
 
 // ---------- Admin ----------
 router.get('/api/admin/overview', requireRole('admin'), async () => {
-  const rows = await all<{ status: string; n: number }>('SELECT status, COUNT(*) n FROM bills GROUP BY status');
+  const rows = await readAll<{ status: string; n: number }>('SELECT status, COUNT(*) n FROM bills GROUP BY status');
   const counts = Object.fromEntries(STATUSES.map((s) => [s, rows.find((r) => r.status === s)?.n ?? 0]));
-  const t = (await one<{ paid_usd: number; fees_usd: number; stopped_usd: number; avg_risk: number; users: number }>(`
+  const t = (await readOne<{ paid_usd: number; fees_usd: number; stopped_usd: number; avg_risk: number; users: number }>(`
     SELECT COALESCE(SUM(total_usd) FILTER (WHERE status = 'paid'), 0) paid_usd,
            COALESCE(SUM(fee_usd) FILTER (WHERE status = 'paid'), 0) fees_usd,
            COALESCE(SUM(total_usd) FILTER (WHERE status IN ('rejected','review')), 0) stopped_usd,
@@ -384,7 +384,7 @@ router.get('/api/admin/customers', requireRole('admin'), async ({ url }: AuthCtx
   const like = '%' + q.replace(/[%_\\]/g, '') + '%';
   const { limit, offset } = pageOf(url);
   const where = `u.role = ANY($1) AND ($2 = '' OR u.name ILIKE $3 OR u.phone LIKE $3)`;
-  const customers = await all(`SELECT u.id, u.name, u.phone, u.role, u.active, u.lang, u.created_at,
+  const customers = await readAll(`SELECT u.id, u.name, u.phone, u.role, u.active, u.lang, u.created_at,
       (SELECT MAX(a.at) FROM audit a WHERE a.actor_id = u.id AND a.action = 'login') last_login,
       (SELECT string_agg(o.name || CASE WHEN l.relation <> '' THEN ' (' || l.relation || ')' ELSE '' END, ', ' ORDER BY l.created_at)
          FROM links l JOIN users o ON o.id = CASE WHEN u.role = 'payer' THEN l.family_id ELSE l.payer_id END
@@ -392,8 +392,8 @@ router.get('/api/admin/customers', requireRole('admin'), async ({ url }: AuthCtx
       (SELECT COUNT(*)::int FROM bills b WHERE b.payer_id = u.id OR b.family_id = u.id) bills,
       (SELECT COALESCE(SUM(b.total_usd), 0) FROM bills b WHERE (b.payer_id = u.id OR b.family_id = u.id) AND b.status = 'paid') paid_usd
     FROM users u WHERE ${where} ORDER BY u.created_at DESC, u.id LIMIT $4 OFFSET $5`, roles, q, like, limit, offset);
-  const found = await one<{ n: number }>(`SELECT COUNT(*)::int n FROM users u WHERE ${where}`, roles, q, like);
-  const counts = await one<{ payers: number; families: number }>(`SELECT COUNT(*) FILTER (WHERE role = 'payer')::int payers,
+  const found = await readOne<{ n: number }>(`SELECT COUNT(*)::int n FROM users u WHERE ${where}`, roles, q, like);
+  const counts = await readOne<{ payers: number; families: number }>(`SELECT COUNT(*) FILTER (WHERE role = 'payer')::int payers,
     COUNT(*) FILTER (WHERE role = 'family')::int families FROM users`);
   const total = found?.n ?? 0;
   return { customers, counts, total, hasMore: offset + customers.length < total };
@@ -479,12 +479,12 @@ router.put('/api/admin/settings', requireRole('admin'), async ({ user, body }: A
 
 router.get('/api/admin/messages', requireRole('admin'), async ({ url }: AuthCtx) => {
   const { limit, offset } = pageOf(url);
-  const messages = await all('SELECT * FROM messages ORDER BY id DESC LIMIT $1 OFFSET $2', limit + 1, offset);
+  const messages = await readAll('SELECT * FROM messages ORDER BY id DESC LIMIT $1 OFFSET $2', limit + 1, offset);
   return { messages: messages.slice(0, limit), hasMore: messages.length > limit };
 });
 router.get('/api/admin/payments', requireRole('admin'), async ({ url }: AuthCtx) => {
   const { limit, offset } = pageOf(url);
-  const payments = await all('SELECT p.*, b.ref bill_ref FROM payments p JOIN bills b ON b.id = p.bill_id ORDER BY p.created_at DESC, p.id LIMIT $1 OFFSET $2', limit + 1, offset);
+  const payments = await readAll('SELECT p.*, b.ref bill_ref FROM payments p JOIN bills b ON b.id = p.bill_id ORDER BY p.created_at DESC, p.id LIMIT $1 OFFSET $2', limit + 1, offset);
   return { payments: payments.slice(0, limit), hasMore: payments.length > limit };
 });
 
@@ -496,7 +496,7 @@ router.post('/api/admin/payments/:id/received', requireRole('admin'), async ({ u
 
 router.get('/api/admin/audit', requireRole('admin'), async ({ url }: AuthCtx) => {
   const { limit, offset } = pageOf(url, 100);
-  const audit = await all('SELECT * FROM audit ORDER BY id DESC LIMIT $1 OFFSET $2', limit + 1, offset);
+  const audit = await readAll('SELECT * FROM audit ORDER BY id DESC LIMIT $1 OFFSET $2', limit + 1, offset);
   return { audit: audit.slice(0, limit), hasMore: audit.length > limit };
 });
 

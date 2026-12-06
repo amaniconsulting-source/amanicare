@@ -22,7 +22,7 @@ import { limit, clientIp, resetLimits } from './limits.js';
 import { requireRole, requestOtp, verifyOtp, createSession, sessionCookie } from './auth.js';
 import { HttpError, bad, notFound, str, oneOf, phone, pageOf, type AuthCtx, type Ctx } from './http.js';
 import { canView, getBill } from './bills.js';
-import { notify, send } from './messaging/index.js';
+import { notify, notifyLater, send } from './messaging/index.js';
 import type { BillRow, UserRow } from './types.js';
 
 export type TicketStatus = 'bot' | 'open' | 'waiting' | 'resolved';
@@ -383,7 +383,7 @@ async function alertAgents(t: TicketRow, firstLine: string): Promise<void> {
   const { name, phone: p } = await contactOf(t);
   const admins = await all<{ phone: string; lang: string }>("SELECT phone, lang FROM users WHERE role = 'admin' AND active = 1");
   for (const a of admins) {
-    await notify('supportAlert', { to: a.phone, lang: a.lang, kind: 'support_alert', params: { ref: ticketRef(t.id), who: name || p || '—', text: firstLine.slice(0, 200) } }).catch(() => {});
+    await notifyLater('supportAlert', { to: a.phone, lang: a.lang, kind: 'support_alert', params: { ref: ticketRef(t.id), who: name || p || '—', text: firstLine.slice(0, 200) } }).catch(() => {});
   }
 }
 
@@ -447,7 +447,7 @@ function ticketView(t: TicketRow, msgs: MsgRow[]) {
 
 // ---------- limits ----------
 const ipOf = clientIp;
-export function resetLimitsForTests(): void { resetLimits(); }
+export async function resetLimitsForTests(): Promise<void> { await resetLimits(); }
 
 /** The ticket, if this request may see it: its signed-in owner, or the device holding its token. */
 async function ticketFor(ctx: Ctx): Promise<TicketRow> {
@@ -477,7 +477,7 @@ router.post('/api/support/tickets', async ({ user, body, req }: Ctx) => {
   let token: string | undefined;
   let billId: string | null = null;
   if (user) {
-    limit('new:' + user.id, 10, 3600_000);
+    await limit('new:' + user.id, 10, 3600_000);
     if (body.billId) {
       const b = await getBill(String(body.billId));
       if (!canView(user, b)) throw notFound();
@@ -485,8 +485,8 @@ router.post('/api/support/tickets', async ({ user, body, req }: Ctx) => {
     }
     await run('INSERT INTO support_tickets(id, user_id, lang, bill_id, subject) VALUES($1,$2,$3,$4,$5)', id, user.id, lang, billId, text.slice(0, 140));
   } else {
-    limit('new-ip:' + ipOf(req), 5, 3600_000);
-    limit('new-guest-all', 300, 3600_000); // overall cap: per-address limits can be dodged
+    await limit('new-ip:' + ipOf(req), 5, 3600_000);
+    await limit('new-guest-all', 300, 3600_000); // overall cap: per-address limits can be dodged
     // Optional: general questions need no number. When given, it must carry its country code
     // (Congolese numbers are completed); it's needed for WhatsApp replies and to see one's bills.
     const p = body.phone ? phone(body.phone) : null;
@@ -510,8 +510,8 @@ router.get('/api/support/tickets/:id', async (ctx: Ctx) => {
 router.post('/api/support/tickets/:id/messages', async (ctx: Ctx) => {
   const t = await ticketFor(ctx);
   const text = textOf(ctx.body.text);
-  limit('msg:' + t.id, 40, 86400_000);
-  if (!ctx.user) limit('msg-ip:' + ipOf(ctx.req), 60, 3600_000);
+  await limit('msg:' + t.id, 40, 86400_000);
+  if (!ctx.user) await limit('msg-ip:' + ipOf(ctx.req), 60, 3600_000);
   await onUserMessage(t, t.user_id ? ctx.user : null, text);
   return { ticket: ticketView((await getTicket(t.id))!, await messagesOf(t.id)) };
 });
@@ -537,7 +537,7 @@ router.post('/api/support/tickets/:id/escalate', async (ctx: Ctx) => {
 router.post('/api/support/tickets/:id/phone', async (ctx: Ctx) => {
   const t = await ticketFor(ctx);
   if (t.user_id || t.channel !== 'app') throw new HttpError(409, 'already_verified');
-  limit('phone:' + t.id, 5, 3600_000);
+  await limit('phone:' + t.id, 5, 3600_000);
   const p = phone(ctx.body.phone);
   await run('UPDATE support_tickets SET guest_phone = $2 WHERE id = $1', t.id, p);
   return { ticket: ticketView((await getTicket(t.id))!, await messagesOf(t.id)) };
@@ -565,7 +565,7 @@ async function accountWithHistory(p: string): Promise<UserRow | null> {
 
 router.post('/api/support/tickets/:id/send-code', async (ctx: Ctx) => {
   const t = await guestTicket(ctx);
-  limit('code:' + t.id, 5, 3600_000);
+  await limit('code:' + t.id, 5, 3600_000);
   // Same answer whether or not the number has a history, so the chat can't be used to find out who
   // uses AmaniCare; only numbers with a history actually get a code (no codes to random numbers).
   if (!(await accountWithHistory(t.guest_phone))) return { sent: true };
@@ -605,7 +605,7 @@ export async function onWhatsAppText(from: string, text: string): Promise<void> 
   const p = '+' + from.replace(/\D/g, '');
   const body = text.trim().slice(0, MAX_TEXT);
   if (!body) return;
-  try { limit('wa:' + p, 40, 86400_000); } catch { return; }
+  try { await limit('wa:' + p, 40, 86400_000); } catch { return; }
   const user = (await one<UserRow>('SELECT * FROM users WHERE phone = $1 AND active = 1', p)) || null;
   let t = await one<TicketRow>(`SELECT * FROM support_tickets WHERE channel = 'whatsapp' AND (user_id = $1 OR guest_phone = $2)
     AND (status <> 'resolved' OR resolved_at > now() - interval '1 day') ORDER BY updated_at DESC LIMIT 1`, user?.id || '', p);

@@ -9,6 +9,7 @@
 import * as Sentry from '@sentry/node';
 import { config } from '../config.js';
 import { run } from '../db.js';
+import { enqueue, registerJob } from '../jobs.js';
 
 export interface Button { id: string; title: string }
 export interface Template {
@@ -142,6 +143,16 @@ export function template(key: TextKey, lang: string, params: Params, buttons?: B
     copyCode: tpl.auth ? String(params.code) : undefined,
   };
 }
+
+/** Like notify(), for messages nobody is waiting for (status updates). With JOBS_MODE=queue they go
+ *  through the job queue and are retried if WhatsApp is briefly unavailable. */
+export async function notifyLater(key: TextKey, opts: { to: string; lang: string; params: Params; buttons?: Button[]; kind: string }): Promise<void> {
+  if (config.jobsMode === 'inline') { await notify(key, opts); return; }
+  await enqueue('notify', { key, opts });
+}
+registerJob('notify', async ({ key, opts }: { key: TextKey; opts: Parameters<typeof notify>[1] }) => {
+  if ((await notify(key, opts)) === 'failed') throw new Error(`${opts.kind} message not delivered`);
+});
 
 /** Sends one of the notifications above (text in sandbox, template on WhatsApp). */
 export function notify(key: TextKey, opts: { to: string; lang: string; params: Params; buttons?: Button[]; kind: string }): Promise<string> {

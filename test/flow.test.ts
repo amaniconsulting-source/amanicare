@@ -39,8 +39,21 @@ before(async () => {
   server = createApp().listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // JOBS_MODE=queue npm test: the same suite with payouts and status messages going through the job queue.
+  // After each call to the app, wait for the queued work it started, so checks see the finished state.
+  if (config.jobsMode === 'queue') {
+    const jobs = await import('../server/jobs.js');
+    jobs.startWorker({ pollMs: 20 });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const r = await realFetch(input, init);
+      if (String(input?.url ?? input).startsWith(base)) await jobs.drainJobs();
+      return r;
+    }) as typeof fetch;
+  }
 });
 after(async () => {
+  if (config.jobsMode === 'queue') (await import('../server/jobs.js')).stopWorker();
   await new Promise((r) => server.close(r));
   await closeDb();
   await admin(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
@@ -662,7 +675,7 @@ test('admin lists load page by page, with totals, filters and search', async () 
 
 test('customer service: a visitor gives a number with its country code; the team answers; nobody else sees it', async () => {
   const { resetLimitsForTests } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const guest = client();
   // A US number without +1 is refused: we would not know where to answer.
   assert.equal((await guest('POST', '/api/support/tickets', { text: 'Bonjour', phone: '2145550100' })).data.error, 'phone_country_code');
@@ -702,7 +715,7 @@ test('customer service: a visitor gives a number with its country code; the team
 
 test('customer service: the assistant sees only the signed-in person\'s own bills, and hands over on money problems', async () => {
   const { accountContext, setAnswererForTests, resetLimitsForTests, mustEscalate } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const bills = await import('../server/bills.js');
   const somePayer = await one<{ id: string }>("SELECT payer_id id FROM bills WHERE payer_id IS NOT NULL LIMIT 1");
   assert.ok(somePayer, 'demo data has bills');
@@ -745,7 +758,7 @@ test('customer service: the assistant sees only the signed-in person\'s own bill
 
 test('customer service: a visitor verifies their number with a code, then the assistant sees their bills', async () => {
   const { setAnswererForTests, resetLimitsForTests } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const payer = (await one<any>('SELECT u.* FROM users u JOIN bills b ON b.payer_id = u.id LIMIT 1'))!;
   const seen: (string | null)[] = [];
   setAnswererForTests(async (_t, user) => { seen.push(user?.id || null); return { reply: user ? 'Votre facture est payée.' : 'Vérifiez votre numéro.', handoff: false, reason: '' }; });
@@ -795,7 +808,7 @@ test('customer service: a visitor verifies their number with a code, then the as
 
 test('customer service: a conversation ends when the person ends it, or after a quiet while', async () => {
   const { resetLimitsForTests } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const api = client(); await login(api, '+243819990031', { name: 'Fin Conversation', role: 'family' });
   const a = (await api('POST', '/api/support/tickets', { text: 'Bonjour' })).data.ticket;
   assert.equal((await api('POST', `/api/support/tickets/${a.id}/close`)).status, 200);
@@ -824,7 +837,7 @@ test('customer service: what the assistant is sent always ends with the person\'
 
 test('customer service: no phone number needed for a general question; it can be added later', async () => {
   const { resetLimitsForTests } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const r = await fetch(`${base}/api/support/tickets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text: 'Comment fonctionne votre application ?' }) });
   const d = (await r.json()) as any;
   assert.equal(r.status, 200, JSON.stringify(d));
@@ -856,7 +869,7 @@ test('partner hospitals: anyone can see them by commune, and the assistant knows
 
 test('customer service: questions about partner hospitals are answered even without the assistant', async () => {
   const { resetLimitsForTests } = await import('../server/support.js');
-  resetLimitsForTests();
+  await resetLimitsForTests();
   const ask = async (text: string) => ((await (await fetch(`${base}/api/support/tickets`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })).json()) as any).ticket;
   const none = await ask('Avez vous un hopital a Maluku ?');
   assert.equal(none.status, 'bot'); assert.match(none.messages.at(-1).body, /pas encore d'établissement partenaire à Maluku/);
@@ -900,9 +913,40 @@ test('invitations: once the relative has joined, the other invitations to them s
 
 test('security: limits refuse after the allowed number of tries', async () => {
   const { limit, resetLimits } = await import('../server/limits.js');
-  for (let i = 0; i < 3; i++) limit('t:x', 3, 60_000);
-  assert.throws(() => limit('t:x', 3, 60_000), /too_many_requests/);
-  resetLimits();
+  for (let i = 0; i < 3; i++) await limit('t:x', 3, 60_000);
+  await assert.rejects(() => limit('t:x', 3, 60_000), /too_many_requests/);
+  await resetLimits();
+});
+
+test('growth: limits shared through the database count hits from every server', async () => {
+  const { config } = await import('../server/config.js');
+  const { limit, resetLimits, pruneLimits } = await import('../server/limits.js');
+  const before = config.rateLimitStore;
+  config.rateLimitStore = 'database';
+  try {
+    await resetLimits();
+    // 5 hits at the same moment (as if on several servers): exactly 3 allowed, the rest refused.
+    const results = await Promise.allSettled(Array.from({ length: 5 }, () => limit('t:shared', 3, 60_000)));
+    assert.equal(results.filter((r) => r.status === 'fulfilled').length, 3);
+    assert.equal(results.filter((r) => r.status === 'rejected').length, 2);
+    const row = await one<{ count: number }>("SELECT count FROM rate_hits WHERE key = 't:shared'");
+    assert.equal(row!.count, 5);
+    await pruneLimits(); // counters still in their window are kept
+    assert.ok(await one("SELECT 1 FROM rate_hits WHERE key = 't:shared'"));
+  } finally {
+    await resetLimits();
+    config.rateLimitStore = before;
+  }
+});
+
+test('growth: periodic work runs on one server at a time', async () => {
+  const { runExclusive } = await import('../server/db.js');
+  let running = 0, maxRunning = 0;
+  const work = async () => { running++; maxRunning = Math.max(maxRunning, running); await new Promise((r) => setTimeout(r, 150)); running--; };
+  const ran = await Promise.all([runExclusive('t:job', work), runExclusive('t:job', work), runExclusive('t:job', work)]);
+  assert.equal(ran.filter(Boolean).length, 1, 'only one caller gets the lock');
+  assert.equal(maxRunning, 1);
+  assert.equal(await runExclusive('t:job', work), true, 'the lock is released afterwards');
 });
 
 test('security: bill photos can never run as a page; responses carry nosniff', async () => {
@@ -1023,4 +1067,68 @@ test('inactivity: logged out after IDLE_MINUTES without use; background checks d
   assert.equal(sm.data.idleMinutes, 15);
   await run('UPDATE sessions SET last_active_at = $1 WHERE user_id = $2', Date.now() - 16 * 60_000, sm.data.user.id);
   assert.equal((await staff('GET', '/api/me')).data.user, null);
+});
+
+test('growth: queued jobs are retried with backoff, never duplicated, and run by one worker', async () => {
+  const jobs = await import('../server/jobs.js');
+  jobs.stopWorker(); // these tests drive the queue by hand
+  try {
+  let calls = 0;
+  jobs.registerJob('t:flaky', async () => { calls++; if (calls < 3) throw new Error('partner down'); });
+  await jobs.enqueue('t:flaky', { n: 1 }, { dedupeKey: 't:flaky:1', maxAttempts: 5 });
+  await jobs.enqueue('t:flaky', { n: 1 }, { dedupeKey: 't:flaky:1', maxAttempts: 5 }); // same key: ignored
+  assert.equal((await one<{ n: number }>("SELECT count(*)::int AS n FROM jobs WHERE kind = 't:flaky'"))!.n, 1);
+  const force = () => run("UPDATE jobs SET run_after = now() WHERE kind = 't:flaky' AND status = 'pending'");
+  // Two workers at the same moment: the job runs once.
+  const ran = await Promise.all([jobs.processJobsOnce(5), jobs.processJobsOnce(5)]);
+  assert.equal(ran[0] + ran[1], 1);
+  let j = (await one<{ status: string; attempts: number; run_after: Date; last_error: string }>("SELECT * FROM jobs WHERE kind = 't:flaky'"))!;
+  assert.equal(j.status, 'pending'); assert.equal(j.attempts, 1); assert.match(j.last_error, /partner down/);
+  assert.ok(new Date(j.run_after).getTime() > Date.now() + 10_000, 'waits before retrying');
+  assert.equal(await jobs.processJobsOnce(5), 0, 'not before its time');
+  await force(); await jobs.processJobsOnce(5);
+  await force(); await jobs.processJobsOnce(5);
+  j = (await one<any>("SELECT * FROM jobs WHERE kind = 't:flaky'"))!;
+  assert.equal(j.status, 'done'); assert.equal(j.attempts, 3); assert.equal(calls, 3);
+  assert.equal(jobs.backoffMs(1), 15_000); assert.equal(jobs.backoffMs(20), 30 * 60_000);
+  } finally { if (config.jobsMode === 'queue') jobs.startWorker({ pollMs: 20 }); }
+});
+
+test('growth: a job that keeps failing stops; an interrupted payout is never run again', async () => {
+  const jobs = await import('../server/jobs.js');
+  jobs.stopWorker(); // these tests drive the queue by hand
+  try {
+  jobs.registerJob('t:broken', async () => { throw new Error('nope'); });
+  await jobs.enqueue('t:broken', {}, { maxAttempts: 2 });
+  await jobs.processJobsOnce(5);
+  await run("UPDATE jobs SET run_after = now() WHERE kind = 't:broken'");
+  await jobs.processJobsOnce(5);
+  assert.equal((await one<{ status: string }>("SELECT status FROM jobs WHERE kind = 't:broken'"))!.status, 'failed');
+  // A server stops in the middle of a payout and of a message: the message goes back to the queue,
+  // the payout is marked failed for an operator (a hospital must never be paid twice).
+  await run(`INSERT INTO jobs(kind, payload, status, attempts, max_attempts, locked_at)
+             VALUES ('payout', '{"billId":"x"}', 'running', 1, 1, now() - interval '20 minutes'),
+                    ('notify', '{}', 'running', 1, 5, now() - interval '20 minutes')`);
+  await jobs.jobsUpkeep();
+  const rows = await (await import('../server/db.js')).all<{ kind: string; status: string }>(
+    "SELECT kind, status FROM jobs WHERE kind IN ('payout','notify') AND payload IN ('{\"billId\":\"x\"}','{}')");
+  assert.equal(rows.find((r) => r.kind === 'payout')!.status, 'failed');
+  assert.equal(rows.find((r) => r.kind === 'notify')!.status, 'pending');
+  await run("DELETE FROM jobs WHERE kind IN ('payout','notify','t:broken') AND status <> 'done'");
+  } finally { if (config.jobsMode === 'queue') jobs.startWorker({ pollMs: 20 }); }
+});
+
+test('growth: reports can read from a read-only copy of the database', async () => {
+  const db = await import('../server/db.js');
+  const before = config.databaseReadUrl;
+  config.databaseReadUrl = databaseUrl; // in production: the Neon read replica's address
+  try {
+    const n = await db.readOne<{ n: number }>('SELECT count(*)::int n FROM bills');
+    assert.equal(n!.n, (await one<{ n: number }>('SELECT count(*)::int n FROM bills'))!.n);
+    const a = client(); await login(a, '+15550000001');
+    const r = await a('GET', '/api/admin/overview');
+    assert.equal(r.status, 200); assert.ok(r.data.counts);
+  } finally {
+    config.databaseReadUrl = before;
+  }
 });

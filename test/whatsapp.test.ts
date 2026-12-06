@@ -57,8 +57,21 @@ before(async () => {
   server = createApp().listen(0);
   await new Promise((r) => server.once('listening', r));
   base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  // JOBS_MODE=queue npm test: the same suite with payouts and status messages going through the job queue.
+  // After each call to the app, wait for the queued work it started, so checks see the finished state.
+  if (config.jobsMode === 'queue') {
+    const jobs = await import('../server/jobs.js');
+    jobs.startWorker({ pollMs: 20 });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: any) => {
+      const r = await realFetch(input, init);
+      if (String(input?.url ?? input).startsWith(base)) await jobs.drainJobs();
+      return r;
+    }) as typeof fetch;
+  }
 });
 after(async () => {
+  if (config.jobsMode === 'queue') (await import('../server/jobs.js')).stopWorker();
   await new Promise((r) => server.close(r));
   await closeDb();
   await admin(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
