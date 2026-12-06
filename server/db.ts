@@ -146,15 +146,22 @@ export async function audit(actorId: string | null | undefined, action: string, 
 }
 
 /** Runs fn only if no other server is running the same task right now (Postgres advisory lock).
- *  With several servers, periodic work (payment checks, upkeep, the job queue's housekeeping)
- *  then runs once, not once per server. Returns false when another server holds the lock. */
+ *  With several servers, periodic work (payment checks, the job queue's housekeeping) then runs once,
+ *  not once per server. Returns false when another server holds the lock.
+ *  The lock is a transaction lock held on one connection until fn ends: it works through Neon's
+ *  connection pooler (which can switch connections between transactions) and is released even if
+ *  the server stops. fn's own queries run on other connections, outside this transaction. */
 export async function runExclusive(name: string, fn: () => Promise<void>): Promise<boolean> {
   const client = await getPool().connect();
   try {
-    const r = await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', ['amanicare:' + name]);
-    if (!r.rows[0].ok) return false;
-    try { await fn(); } finally { await client.query('SELECT pg_advisory_unlock(hashtext($1))', ['amanicare:' + name]).catch(() => {}); }
+    await client.query('BEGIN');
+    const r = await client.query('SELECT pg_try_advisory_xact_lock(hashtext($1)) AS ok', ['amanicare:' + name]);
+    if (!r.rows[0].ok) { await client.query('ROLLBACK'); return false; }
+    try { await fn(); } finally { await client.query('COMMIT').catch(() => {}); }
     return true;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw e;
   } finally {
     client.release();
   }
