@@ -275,5 +275,5 @@ ul.nw li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px soli
 .paysummary{background:var(--soft,#f4f6f5);border-radius:12px;padding:10px 12px;margin:8px 0;display:grid;gap:4px}
 
 /* Lead benefit on the home page: money arrives fast, so care isn't delayed. */
-.fast-care{display:flex;gap:10px;align-items:flex-start;background:#e7f3ef;border-left:4px solid #0f6b5c;border-radius:10px;padding:10px 12px;margin:10px 0 4px;line-height:1.4}
-.fast-care b{color:#0f6b5c}
+.fast-care{display:flex;gap:10px;align-items:flex-start;background:var(--brand-soft);color:var(--ink);border-left:4px solid var(--brand);border-radius:10px;padding:10px 12px;margin:10px 0 4px;line-height:1.4}
+.fast-care b{color:var(--brand)}
