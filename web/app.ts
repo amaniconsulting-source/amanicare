@@ -841,8 +841,7 @@ function renderLogin(): void {
         ${loggedOutNotice ? `<p class="notice info" role="status">${esc(loggedOutNotice)}</p>` : ''}
         ${s.step === 'phone' ? `
           <p class="side-q">${t('side.question')}</p>
-          <div class="sides">${(['family', 'payer'] as const).map((r) => `<button type="button" class="side ${s.side === r ? 'on' : ''}" data-side="${r}" aria-pressed="${s.side === r}">
-            <span class="side-icon" aria-hidden="true">${r === 'family' ? '🧾' : '🤝'}</span><b>${t('side.' + r)}</b><span>${t('side.' + r + 'Hint')}</span></button>`).join('')}</div>
+          <div class="sides">${(['family', 'payer'] as const).map((r) => `<button type="button" class="side ${s.side === r ? 'on' : ''}" data-side="${r}" aria-pressed="${s.side === r}"><b>${t('side.' + r)}</b><span>${t('side.' + r + 'Hint')}</span></button>`).join('')}</div>
           <label for="ph">${t('login.phone')}</label>
           ${phoneField('ph', { value: s.phone, cc: s.side === 'payer' ? payerCountry() : 'CD', placeholder: s.side === 'payer' && payerCountry() !== 'CD' ? '214 555 0100' : '81 234 5678', autocomplete: true })}
           <p class="muted small">${t('login.phoneHint')}</p>
