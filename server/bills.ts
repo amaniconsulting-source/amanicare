@@ -168,7 +168,7 @@ export async function notifyClinic(bill: BillRow): Promise<string> {
     to: clinic.whatsapp_phone, kind: 'clinic_request', lang: 'fr',
     params: {
       patient: bill.patient_name, billNumber: bill.bill_number || bill.ref, amount: fmtUsd(bill.total_usd),
-      note: bill.risk_level === 'med' ? '⚠️ Merci de vérifier attentivement cette facture.' : "Payé par un membre de la famille à l'étranger.",
+      note: bill.risk_level === 'med' ? '⚠️ Merci de vérifier attentivement cette facture.' : 'Payé par un proche du patient.',
     },
     buttons: [{ id: `confirm:${bill.id}`, title: '✅ Confirmer' }, { id: `reject:${bill.id}`, title: '❌ Rejeter' }],
   });

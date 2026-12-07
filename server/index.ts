@@ -174,8 +174,8 @@ ${wrong ? '<p class="notice">Mot de passe incorrect. · <span lang="en">Wrong pa
 <button class="block" type="submit">Continuer · <span lang="en">Continue</span></button>
 </form>
 <section class="card"><h2>AmaniCare</h2>
-<p>Paiement des factures médicales en RDC par la famille à l'étranger : l'argent va directement à l'hôpital partenaire.<br>
-<span lang="en" class="muted">Medical bills in the DR Congo paid by relatives abroad, straight to the partner hospital.</span></p></section>
+<p>Paiement des factures médicales en RDC par un proche, en RDC ou à l'étranger : l'argent va directement à l'hôpital partenaire.<br>
+<span lang="en" class="muted">Medical bills in the DR Congo paid by a relative, in the DRC or abroad, straight to the partner hospital.</span></p></section>
 <p class="muted small center">© ${new Date().getFullYear()} Amani Consulting &amp; Investment SARL · Kinshasa, République démocratique du Congo ·
 <a href="mailto:info@amaniconsultinggroup.com">info@amaniconsultinggroup.com</a> ·
 <a href="/privacy.html">Politique de confidentialité · Privacy policy</a> ·

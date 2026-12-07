@@ -827,9 +827,9 @@ function renderLogin(): void {
     if (!s.role || picked) s.role = side;
     $$<HTMLButtonElement>('[data-side]').forEach((b) => { b.classList.toggle('on', b.dataset.side === side); b.setAttribute('aria-pressed', String(b.dataset.side === side)); });
     $<HTMLButtonElement>(`[data-guide-tab="${side}"]`)?.click();
-    const ph = document.querySelector<HTMLInputElement>('#ph'); if (ph) ph.placeholder = side === 'family' ? '81 234 5678' : '214 555 0100';
+    const ph = document.querySelector<HTMLInputElement>('#ph'); if (ph) ph.placeholder = side === 'payer' && payerCountry() !== 'CD' ? '214 555 0100' : '81 234 5678';
     // The country picker follows the side until the person changes it themselves.
-    if (!s.ccPicked) setPhoneCountry('ph', side === 'family' ? 'CD' : 'US');
+    if (!s.ccPicked) setPhoneCountry('ph', side === 'payer' ? payerCountry() : 'CD');
   };
   const draw = (): void => {
     app.innerHTML = `
@@ -842,9 +842,9 @@ function renderLogin(): void {
         ${s.step === 'phone' ? `
           <p class="side-q">${t('side.question')}</p>
           <div class="sides">${(['family', 'payer'] as const).map((r) => `<button type="button" class="side ${s.side === r ? 'on' : ''}" data-side="${r}" aria-pressed="${s.side === r}">
-            <span class="side-icon" aria-hidden="true">${r === 'family' ? '🏠' : '✈️'}</span><b>${t('side.' + r)}</b><span>${t('side.' + r + 'Hint')}</span></button>`).join('')}</div>
+            <span class="side-icon" aria-hidden="true">${r === 'family' ? '🧾' : '🤝'}</span><b>${t('side.' + r)}</b><span>${t('side.' + r + 'Hint')}</span></button>`).join('')}</div>
           <label for="ph">${t('login.phone')}</label>
-          ${phoneField('ph', { value: s.phone, cc: s.side === 'payer' ? 'US' : 'CD', placeholder: s.side === 'payer' ? '214 555 0100' : '81 234 5678', autocomplete: true })}
+          ${phoneField('ph', { value: s.phone, cc: s.side === 'payer' ? payerCountry() : 'CD', placeholder: s.side === 'payer' && payerCountry() !== 'CD' ? '214 555 0100' : '81 234 5678', autocomplete: true })}
           <p class="muted small">${t('login.phoneHint')}</p>
           <button class="block" id="sendCode">${t('login.sendCode')}</button>`
         : s.step === 'code' ? `
@@ -1276,6 +1276,10 @@ async function newBillFlow(payers: Payer[], invites: SentInvite[] = []): Promise
   drawPhoto();
 }
 
+/** A payer can be in the DRC or abroad: guess from the phone's time zone (Kinshasa/Lubumbashi → +243). */
+function payerCountry(): string {
+  try { return /^Africa\/(Kinshasa|Lubumbashi)$/.test(Intl.DateTimeFormat().resolvedOptions().timeZone) ? 'CD' : 'US'; } catch { return 'US'; }
+}
 /** Linked relatives abroad first, then those invited who haven't joined yet. */
 function payToOptions(payers: Payer[], invites: SentInvite[]): { value: string; label: string }[] {
   return [

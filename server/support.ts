@@ -90,7 +90,7 @@ export function mustEscalate(text: string): string {
 const STATUS_MEANING: Record<string, string> = {
   review: 'AmaniCare\'s team is checking the bill more closely before it goes to the hospital (unusual price, duplicate or unclear photo).',
   awaiting_clinic: 'Waiting for the hospital to confirm the patient and the amount on WhatsApp.',
-  awaiting_payer: 'The hospital confirmed. Waiting for the relative abroad to pay (or to accept the invitation, if waitingFor is set).',
+  awaiting_payer: 'The hospital confirmed. Waiting for the relative who pays (or to accept the invitation, if waitingFor is set).',
   payment_pending: 'The payment was started; waiting for the payment provider to confirm it.',
   paying_out: 'The payment was received; the money is being sent to the hospital.',
   paid: 'The hospital received the money. The bill is settled.',
@@ -176,9 +176,9 @@ const LANG_NAME: Record<string, string> = { fr: 'French', en: 'English', ln: 'Li
 
 export async function systemPrompt(t: TicketRow, user: UserRow | null): Promise<string> {
   const who = user
-    ? `The person is signed in (verified) as a ${user.role === 'payer' ? 'payer living abroad' : user.role === 'family' ? 'relative in the DRC (family)' : user.role === 'clinic' ? 'hospital staff member' : user.role}, name "${user.name}". ACCOUNT DATA lists only their own bills (most recent first; one may be marked asked_about_this_bill).`
+    ? `The person is signed in (verified) as a ${user.role === 'payer' ? 'payer (relative who pays, in the DRC or abroad)' : user.role === 'family' ? 'relative in the DRC (family)' : user.role === 'clinic' ? 'hospital staff member' : user.role}, name "${user.name}". ACCOUNT DATA lists only their own bills (most recent first; one may be marked asked_about_this_bill).`
     : `The person is NOT signed in: you do not know who they are and have NO access to any account. Never discuss a specific bill, payment, amount or person. For questions about their own bill or payment, tell them to add their phone number under the chat if they haven't, then tap "Vérifier mon numéro" / "Verify my number": they receive a code on their phone, and once it is entered you will see their bills. (Or a person on the team can look into it: handoff if they prefer.)`;
-  return `You are AmaniCare's customer service assistant. AmaniCare lets relatives abroad pay hospital bills in the DR Congo directly to the hospital: a relative in the DRC photographs the bill in the app, the hospital confirms it on WhatsApp, the relative abroad pays by card or mobile money, and AmaniCare sends the money straight to the hospital. A bill is not always a hospital stay: it can be a consultation, lab tests, medicine, etc.
+  return `You are AmaniCare's customer service assistant. AmaniCare lets relatives pay hospital bills in the DR Congo directly to the hospital, whether they live in the DRC or abroad: the patient (or someone close to them) photographs the bill in the app, the hospital confirms it on WhatsApp, the relative who pays uses card or mobile money, and AmaniCare sends the money straight to the hospital. A bill is not always a hospital stay: it can be a consultation, lab tests, medicine, etc.
 
 Write in ${LANG_NAME[t.lang] || 'French'}. Be short (2 to 4 sentences), warm and simple: people read on a phone, often in a second language. Plain text, no markdown.
 
