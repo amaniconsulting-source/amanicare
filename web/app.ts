@@ -1110,7 +1110,8 @@ async function renderFamily(): Promise<void> {
         <button class="block" data-invite>✉️ ${t('start.family.button')}</button>
         ${guideSteps('family')}</div>`}
     ${codeCardHtml(canSend, canSend ? t('family.linkTitle') : '🔑 ' + t('code.title'), canSend ? t('family.linkSubtitle') : t('start.family.code'))}
-    ${canSend ? `<div class="card"><h2>${t('family.myBills')}</h2>${bills.length ? bills.map((b) => billCard(b)).join('') : `<p class="empty">${t('start.family.noBills')}</p>`}</div>` : ''}
+    ${canSend ? `<div class="card"><h2>${t('family.myBills')}</h2>${bills.length ? bills.map((b) => billCard(b, {
+      actions: b.status === 'declined' ? `<button class="block" data-repay="${b.id}">↪️ ${t('family.resend')}</button>` : '' })).join('') : `<p class="empty">${t('start.family.noBills')}</p>`}</div>` : ''}
     ${sentInvites}
     ${canSend ? `<div class="card"><h2>${t('family.addPayer')}</h2>
       <button class="secondary block" data-invite>✉️ ${t('start.family.button')}</button>
@@ -1123,7 +1124,26 @@ async function renderFamily(): Promise<void> {
   $$('[data-invite]').forEach((b) => (b.onclick = inviteFlow));
   $$('[data-have-code]').forEach((b) => (b.onclick = () => { $('#linkCard').classList.remove('hidden'); $('#code').focus(); }));
   if (canSend) $('#newBill').onclick = () => newBillFlow(payers, invites);
+  $$('[data-repay]').forEach((b) => (b.onclick = () => resendDialog(b.dataset.repay!, payToOptions(payers, invites))));
   keepLive(renderFamily);
+}
+
+/** A relative refused the bill: the family sends it to another relative (or the same one, after talking).
+ *  The hospital already confirmed it, so it goes straight to them. */
+function resendDialog(billId: string, options: { value: string; label: string }[]): void {
+  openModal(`<div class="row between"><h2>${t('family.resendTitle')}</h2><button class="link" data-close aria-label="${t('close')}">✕</button></div>
+    <p class="muted small">${t('family.resendHint')}</p>
+    <label for="resendTo">${t('family.whoPays')}</label>
+    <select id="resendTo">${options.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select>
+    <div class="row"><button class="secondary grow" data-close>${t('cancel')}</button><button class="grow" id="resendOk">${t('family.resendSend')}</button></div>`, (sheet) => {
+    $('#resendOk', sheet).onclick = (e) => busy(btn(e), async () => {
+      const sel = $<HTMLSelectElement>('#resendTo', sheet);
+      const r = await api<{ recheck: boolean }>('POST', `/api/bills/${billId}/payer`, payToBody(sel.value));
+      closeModal();
+      toast(r.recheck ? t('family.resendRecheck') : t('family.resendDone', { name: sel.selectedOptions[0].textContent!.split(' · ')[0] }));
+      renderFamily();
+    });
+  });
 }
 
 async function compressImage(file: File, max = 1600, quality = 0.82): Promise<{ b64: string; url: string }> {
@@ -1145,10 +1165,9 @@ const flowSteps = (current: number) => `<div class="flow" aria-hidden="true">${[
   `<span class="${i < current ? 'done' : i === current ? 'on' : ''}">${i < current ? '✓' : i} ${t('flow.' + i)}</span>`).join('')}</div>`;
 
 async function newBillFlow(payers: Payer[], invites: SentInvite[] = []): Promise<void> {
-  // Who pays: linked relatives abroad; with none yet, the relatives invited (the bill waits for them).
-  const payTo = payers.length
-    ? payers.map((p) => ({ value: 'p:' + p.id, label: `${p.name}${p.relation ? ` (${p.relation})` : ''}` }))
-    : invites.map((i) => ({ value: 'i:' + i.code, label: `${i.relation || i.phone || i.code} · ${t('family.notJoinedYet')}` }));
+  // Who pays: the family picks among linked relatives abroad and those invited who haven't joined yet
+  // (a bill for an invited relative waits until they accept).
+  const payTo = payToOptions(payers, invites);
   const { clinics } = await api<{ clinics: Clinic[] }>('GET', '/api/clinics');
   const f: { draftId: string | null; ai: AiRead | null; aiAvailable?: boolean; suggestedClinicId?: string | null; items: ItemDraft[]; photoUrl: string | null } =
     { draftId: null, ai: null, items: [{ d: '', q: 1, p: '' }], photoUrl: null };
@@ -1199,8 +1218,9 @@ async function newBillFlow(payers: Payer[], invites: SentInvite[] = []): Promise
         <label for="clinic">${t('family.clinic')}</label>
         <select id="clinic"><option value="">${t('family.pickClinic')}</option>${clinics.map((c) => `<option value="${c.id}" ${guessClinic?.id === c.id ? 'selected' : ''}>${esc(c.name)} – ${esc(c.commune)} · ${t('cat.' + c.category)}</option>`).join('')}</select>
         <p class="muted small">${t('family.clinicMissing')}</p>
-        ${payTo.length > 1 ? `<label for="payer">${t('family.whoPays')}</label><select id="payer">${payTo.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select>` : ''}
-        ${!payers.length ? `<p class="notice info">${t('family.billWaits', { name: esc(payTo[0].label.split(' · ')[0]) })}</p>` : ''}
+        ${payTo.length > 1 ? `<label for="payer">${t('family.whoPays')}</label><select id="payer">${payTo.map((o) => `<option value="${esc(o.value)}">${esc(o.label)}</option>`).join('')}</select>`
+          : `<p class="muted small">${t('family.sendsTo', { name: esc(payTo[0].label.split(' · ')[0]) })}</p>`}
+        <p class="notice info ${payTo[0].value.startsWith('i:') ? '' : 'hidden'}" id="billWaits">${t('family.billWaits', { name: esc(payTo[0].label.split(' · ')[0]) })}</p>
         <div class="grid2">
           <div><label for="patient">${t('family.patient')}</label><input id="patient" value="${esc(ai.patient_name || '')}"></div>
           <div><label for="billNo">${t('billNo')}</label><input id="billNo" value="${esc(ai.bill_number || '')}"></div>
@@ -1227,6 +1247,12 @@ async function newBillFlow(payers: Payer[], invites: SentInvite[] = []): Promise
     drawItems();
     $('#cancel').onclick = renderFamily;
     $('#addItem').onclick = () => { f.items.push({ d: '', q: 1, p: '' }); drawItems(); };
+    const payerSel = document.querySelector<HTMLSelectElement>('#payer');
+    if (payerSel) payerSel.onchange = () => {
+      const opt = payerSel.selectedOptions[0];
+      $('#billWaits').textContent = t('family.billWaits', { name: opt.textContent!.split(' · ')[0] });
+      $('#billWaits').classList.toggle('hidden', !payerSel.value.startsWith('i:'));
+    };
     $('#submit').onclick = (e) => busy(btn(e), async () => {
       const items = f.items.filter((i) => String(i.d).trim()).map((i) => ({ d: String(i.d).trim(), q: Number(i.q) || 1, p: Number(i.p) || 0 }));
       if (!val('#clinic')) return toast(t('family.pickClinic'));
@@ -1249,6 +1275,13 @@ async function newBillFlow(payers: Payer[], invites: SentInvite[] = []): Promise
   drawPhoto();
 }
 
+/** Linked relatives abroad first, then those invited who haven't joined yet. */
+function payToOptions(payers: Payer[], invites: SentInvite[]): { value: string; label: string }[] {
+  return [
+    ...payers.map((p) => ({ value: 'p:' + p.id, label: `${p.name}${p.relation ? ` (${p.relation})` : ''}` })),
+    ...invites.map((i) => ({ value: 'i:' + i.code, label: `${i.relation || i.phone || i.code} · ${t('family.notJoinedYet')}` })),
+  ];
+}
 /** 'p:<id>' → linked payer; 'i:<code>' → invited relative who hasn't accepted yet. */
 const payToBody = (v: string) => (v.startsWith('i:') ? { inviteCode: v.slice(2) } : { payerId: v.slice(2) });
 

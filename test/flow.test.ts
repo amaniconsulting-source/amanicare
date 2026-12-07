@@ -1132,3 +1132,51 @@ test('growth: reports can read from a read-only copy of the database', async () 
     config.databaseReadUrl = before;
   }
 });
+
+test('a bill one relative refused can go to another, without the hospital confirming again', async () => {
+  const p1 = client(), p2 = client(), family = client(), clinic = client();
+  await login(p1, '+12145558801', { name: 'Brother A', role: 'payer' });
+  await login(p2, '+12145558802', { name: 'Sister B', role: 'payer' });
+  await login(family, '+243810008801', { name: 'Mama', role: 'family' });
+  for (const p of [p1, p2]) {
+    const inv = await p('POST', '/api/invites', { relation: 'Child' });
+    await family('POST', '/api/invites/accept', { code: inv.data.code });
+  }
+  const payers = (await family('GET', '/api/payers')).data.payers as { id: string; name: string }[];
+  assert.equal(payers.length, 2);
+  const a = payers.find((p) => p.name === 'Brother A')!, b = payers.find((p) => p.name === 'Sister B')!;
+  const { data: { clinics } } = await family('GET', '/api/clinics');
+  const c = clinics.find((x: { name: string }) => x.name === 'Clinique Bonne Santé');
+  // The family chooses who pays when sending.
+  const { data: { bill } } = await family('POST', '/api/bills', { draftId: await photo(family), payerId: a.id, clinicId: c.id, patientName: 'Mama', billNumber: 'R-1', currency: 'USD', items: [{ d: 'Consultation', q: 1, p: 12 }], total: 12 });
+  await login(clinic, '+243810000002');
+  await clinic('POST', `/api/bills/${bill.id}/confirm`, {});
+  // Only a refused bill can be sent elsewhere.
+  assert.equal((await family('POST', `/api/bills/${bill.id}/payer`, { payerId: b.id })).data.error, 'cannot_resend');
+  await p1('POST', `/api/bills/${bill.id}/decline`, {});
+  assert.equal((await family('GET', `/api/bills/${bill.id}`)).data.bill.status, 'declined');
+  // Not to someone outside the family.
+  const stranger = client(); await login(stranger, '+12145558899', { name: 'X', role: 'payer' });
+  const strangerId = (await stranger('GET', '/api/me')).data.user.id;
+  assert.equal((await family('POST', `/api/bills/${bill.id}/payer`, { payerId: strangerId })).data.error, 'payer_not_linked');
+  // To the sister: straight to her, the hospital is not asked again.
+  const r = await family('POST', `/api/bills/${bill.id}/payer`, { payerId: b.id });
+  assert.equal(r.status, 200); assert.equal(r.data.recheck, false);
+  assert.equal(r.data.bill.status, 'awaiting_payer');
+  assert.equal((await p2('GET', `/api/bills/${bill.id}`)).data.bill.status, 'awaiting_payer');
+  assert.equal((await p1('GET', `/api/bills/${bill.id}`)).status, 404, 'the brother no longer sees it');
+  assert.equal((await one<{ n: number }>("SELECT count(*)::int n FROM bill_events WHERE bill_id = $1 AND type = 'clinic_confirmed'", bill.id))!.n, 1);
+  // She pays it.
+  const pay = await p2('POST', `/api/bills/${bill.id}/pay`, { termsVersion: TERMS });
+  await p2('POST', `/api/sandbox/payments/${pay.data.paymentId}/complete`, { outcome: 'succeed' });
+  await waitForStatus(bill.id, 'paid');
+
+  // An old confirmation: the hospital checks the bill again before anyone pays.
+  const { data: { bill: old } } = await family('POST', '/api/bills', { draftId: await photo(family), payerId: a.id, clinicId: c.id, patientName: 'Mama', billNumber: 'R-2', currency: 'USD', items: [{ d: 'Consultation', q: 1, p: 9 }], total: 9 });
+  await clinic('POST', `/api/bills/${old.id}/confirm`, {});
+  await p1('POST', `/api/bills/${old.id}/decline`, {});
+  await run("UPDATE bill_events SET at = now() - interval '30 days' WHERE bill_id = $1 AND type = 'clinic_confirmed'", old.id);
+  const r2 = await family('POST', `/api/bills/${old.id}/payer`, { payerId: b.id });
+  assert.equal(r2.data.recheck, true);
+  assert.equal(r2.data.bill.status, 'awaiting_clinic');
+});

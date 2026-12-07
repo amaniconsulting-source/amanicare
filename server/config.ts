@@ -46,6 +46,9 @@ export const config = {
   worker: bool(env.WORKER, true),
   // How many queued jobs one server processes at the same time.
   workerConcurrency: Math.max(1, Number(env.WORKER_CONCURRENCY || 4)),
+  // A bill refused by one relative can be sent to another without the hospital confirming again, if the
+  // hospital confirmed it within this many days (older: the hospital checks it again). 0 = never re-check.
+  resendReconfirmDays: Math.max(0, Number(env.RESEND_RECONFIRM_DAYS ?? 7)),
   // Most recent bills shown in a hospital's, payer's or family's list (older ones stay in the database).
   billListLimit: Math.max(50, Number(env.BILL_LIST_LIMIT || 500)),
   // Rows per page in admin lists.

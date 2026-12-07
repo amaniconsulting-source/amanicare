@@ -348,6 +348,44 @@ export async function payerDecline(billId: string, payer: UserRow): Promise<Bill
   return (await getBill(bill.id))!;
 }
 
+/**
+ * The family sends a bill a relative refused to another relative (or the same one, after talking).
+ * The hospital already confirmed it, so it goes straight to the new payer — unless that confirmation is
+ * older than RESEND_RECONFIRM_DAYS, in which case the hospital checks it again first.
+ */
+export async function choosePayer(billId: string, family: UserRow, input: Body): Promise<{ bill: BillRow; recheck: boolean }> {
+  let payerId: string | null = null;
+  let inviteCode: string | null = null;
+  if (input.payerId) {
+    payerId = str(input.payerId, { min: 1, name: 'payer' });
+    if (!(await one('SELECT 1 FROM links WHERE payer_id = $1 AND family_id = $2', payerId, family.id))) throw bad('payer_not_linked');
+  } else {
+    inviteCode = str(input.inviteCode, { min: 6, max: 6, name: 'invite' }).toUpperCase();
+    if (!(await one("SELECT 1 FROM invites WHERE code = $1 AND family_id = $2 AND inviter_role = 'family' AND used_by IS NULL", inviteCode, family.id))) {
+      throw bad('payer_not_linked');
+    }
+  }
+  let recheck = false;
+  const bill = await tx(async () => {
+    const b = await lockBill(billId);
+    if (!b || b.family_id !== family.id) throw notFound();
+    if (b.status !== 'declined') throw new HttpError(409, 'cannot_resend');
+    const confirmed = await one<{ at: Date }>("SELECT at FROM bill_events WHERE bill_id = $1 AND type = 'clinic_confirmed' ORDER BY id DESC LIMIT 1", b.id);
+    const days = config.resendReconfirmDays;
+    recheck = !confirmed || (days > 0 && Date.now() - new Date(confirmed.at).getTime() > days * 86_400_000);
+    await run('UPDATE bills SET payer_id = $2, invite_code = $3, updated_at = now() WHERE id = $1', b.id, payerId, inviteCode);
+    const to = payerId ? (await one<{ name: string }>('SELECT name FROM users WHERE id = $1', payerId))?.name || ''
+      : (await one<{ relation: string | null; phone: string | null }>('SELECT relation, phone FROM invites WHERE code = $1', inviteCode))?.relation || '';
+    await event(b.id, family.id, 'payer_changed', to);
+    if (recheck) { await setStatus(b.id, 'awaiting_clinic'); await event(b.id, null, 'sent_to_clinic'); }
+    else await setStatus(b.id, 'awaiting_payer');
+    return b;
+  });
+  const fresh = (await getBill(bill.id))!;
+  if (recheck) await notifyClinic(fresh); else await notifyPayer(fresh);
+  return { bill: fresh, recheck };
+}
+
 /** When an invited relative abroad accepts, bills sent while waiting become theirs.
  *  Called inside the accept transaction; returns the bills that already need payment. */
 export async function attachWaitingBills(code: string, payerId: string): Promise<BillRow[]> {

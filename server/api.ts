@@ -7,7 +7,7 @@ import { config } from './config.js';
 import { one, all, run, tx, audit, setSetting, readOne, readAll } from './db.js';
 import { Router, HttpError, bad, notFound, forbidden, str, num, oneOf, phone, pageOf, type AuthCtx, type Body, type Ctx } from './http.js';
 import { requestOtp, verifyOtp, createSession, sessionCookie, destroySession, findOrCreateUser, requireRole, idleMinutesFor } from './auth.js';
-import { createDraft, createBill, clinicDecision, reviewDecision, changeClinic, payerDecline, resendToClinic, hospitalReason, listBillsFor, listAllBills, billsStamp, view, canView, getBill, settings, prices, STATUSES, attachWaitingBills, notifyPayerOf } from './bills.js';
+import { createDraft, createBill, clinicDecision, reviewDecision, changeClinic, payerDecline, choosePayer, resendToClinic, hospitalReason, listBillsFor, listAllBills, billsStamp, view, canView, getBill, settings, prices, STATUSES, attachWaitingBills, notifyPayerOf } from './bills.js';
 import { startPayment, applyPaymentUpdate, retryPayout, refreshPayment, adminCheckPayment, adminMarkReceived } from './payments/flow.js';
 import { getPartner, hasPartner } from './payments/partners.js';
 import { DEFAULT_SETTINGS } from './screening.js';
@@ -251,6 +251,11 @@ router.post('/api/bills/:id/pay', requireRole('payer'), async ({ user, params, b
 });
 router.post('/api/bills/:id/decline', requireRole('payer'), async ({ user, params }: AuthCtx) =>
   ({ bill: await view(await payerDecline(params.id, user), user) }));
+// The family sends a bill a relative refused to another relative (no new hospital confirmation if recent).
+router.post('/api/bills/:id/payer', requireRole('family'), async ({ user, params, body }: AuthCtx) => {
+  const r = await choosePayer(params.id, user, body);
+  return { bill: await view(r.bill, user), recheck: r.recheck };
+});
 router.post('/api/bills/:id/retry-payout', requireRole('admin'), async ({ user, params }: AuthCtx) =>
   ({ bill: await view(await retryPayout(params.id, user), user) }));
 
