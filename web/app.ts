@@ -836,6 +836,7 @@ function renderLogin(): void {
       <div class="card hero">
         <h1>${t('login.title')}</h1>
         <p class="muted">${t('login.subtitle')}</p>
+        <p class="fast-care"><span aria-hidden="true">⏱️</span><span><b>${t('home.fastCare.title')}</b> ${t('home.fastCare.text')}</span></p>
         ${pendingInvite() ? `<p class="notice info">${t('login.invited')}</p>` : ''}
         ${loggedOutNotice ? `<p class="notice info" role="status">${esc(loggedOutNotice)}</p>` : ''}
         ${s.step === 'phone' ? `

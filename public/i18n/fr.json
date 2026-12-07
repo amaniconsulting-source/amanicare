@@ -29,6 +29,8 @@
  "payoutSent": "Payé à l'hôpital ({account}). Réf {ref}.",
  "login.title": "Les factures d'hôpital en RDC, payées directement par la famille à l'étranger",
  "login.subtitle": "En RDC avec une facture à payer ? Envoyez-la à un proche à l'étranger. À l'étranger ? Payez-la en toute sécurité : l'argent va directement à l'hôpital.",
+ "home.fastCare.title": "Des soins sans attendre.",
+ "home.fastCare.text": "Les fonds arrivent rapidement à l'hôpital : moins de retard dans la prise en charge, et chaque heure compte.",
  "login.phone": "Votre numéro de téléphone",
  "login.phoneHint": "Choisissez l'indicatif du pays (+243 RDC, +1 USA…), puis tapez votre numéro.",
  "login.sendCode": "Recevoir un code",

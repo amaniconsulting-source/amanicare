@@ -30,6 +30,8 @@
  "payoutSent": "Efutami na lopitalo ({account}). Ref {ref}.",
  "login.title": "Futa ba facture ya lopitalo ya libota na yo na RDC",
  "login.subtitle": "Lopitalo ezwaka mbongo mbala moko. Tolandelaka facture nyonso liboso ya kofuta.",
+ "home.fastCare.title": "Kosalisama kozela te.",
+ "home.fastCare.text": "Mbongo ekomaka na lopitalo noki: kozela moke liboso ya kosalisama, mpe ngonga nyonso ezali na ntina.",
  "login.phone": "Nimero ya telefone na yo",
  "login.phoneHint": "Pona indicatif ya mboka na yo (+243 RDC, +1 USA…), sima koma nimero na yo.",
  "login.sendCode": "Tindela ngai code",
