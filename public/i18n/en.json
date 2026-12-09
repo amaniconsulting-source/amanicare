@@ -34,6 +34,8 @@
  "login.phone": "Your phone number",
  "login.phoneHint": "Pick your country code (+243 DRC, +1 USA…), then type your number.",
  "login.sendCode": "Send me a code",
+ "login.staffTitle": "Hospital staff?",
+ "login.staffHint": "Enter the number registered by AmaniCare, then tap “Send me a code”.",
  "login.code": "Enter the 6-digit code sent to {phone}",
  "login.devCode": "Test mode: your code is {code}",
  "login.verify": "Continue",

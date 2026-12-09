@@ -277,3 +277,7 @@ ul.nw li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px soli
 /* Lead benefit on the home page: money arrives fast, so care isn't delayed. */
 .fast-care{display:flex;gap:10px;align-items:flex-start;background:var(--brand-soft);color:var(--ink);border-left:4px solid var(--brand);border-radius:10px;padding:10px 12px;margin:10px 0 4px;line-height:1.4}
 .fast-care b{color:var(--brand)}
+
+/* Hospital staff: same login, with the number registered by AmaniCare. */
+.staff-hint{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:.9rem;color:var(--muted);text-align:center;line-height:1.4}
+.staff-hint b{color:var(--ink)}

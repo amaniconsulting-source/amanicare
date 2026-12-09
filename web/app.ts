@@ -845,7 +845,8 @@ function renderLogin(): void {
           <label for="ph">${t('login.phone')}</label>
           ${phoneField('ph', { value: s.phone, cc: s.side === 'payer' ? payerCountry() : 'CD', placeholder: s.side === 'payer' && payerCountry() !== 'CD' ? '214 555 0100' : '81 234 5678', autocomplete: true })}
           <p class="muted small">${t('login.phoneHint')}</p>
-          <button class="block" id="sendCode">${t('login.sendCode')}</button>`
+          <button class="block" id="sendCode">${t('login.sendCode')}</button>
+          <p class="staff-hint"><b>${t('login.staffTitle')}</b> ${t('login.staffHint')}</p>`
         : s.step === 'code' ? `
           <label for="cd">${t('login.code', { phone: esc(s.phone) })}</label>
           <input id="cd" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">

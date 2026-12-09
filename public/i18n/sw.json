@@ -28,6 +28,8 @@
  "login.phone": "Namba yako ya simu",
  "login.phoneHint": "Mfano: +243 81 234 5678 au +1 214 555 0100",
  "login.sendCode": "Nitumie nambari ya siri",
+ "login.staffTitle": "Mfanyakazi wa hospitali?",
+ "login.staffHint": "Weka namba iliyosajiliwa na AmaniCare, kisha bonyeza « Nitumie nambari ya siri ».",
  "login.code": "Andika nambari ya tarakimu 6 iliyotumwa kwa {phone}",
  "login.devCode": "Hali ya majaribio: nambari yako ni {code}",
  "login.verify": "Endelea",

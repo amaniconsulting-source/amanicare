@@ -34,6 +34,8 @@
  "login.phone": "Votre numéro de téléphone",
  "login.phoneHint": "Choisissez l'indicatif du pays (+243 RDC, +1 USA…), puis tapez votre numéro.",
  "login.sendCode": "Recevoir un code",
+ "login.staffTitle": "Personnel d'hôpital ?",
+ "login.staffHint": "Entrez le numéro enregistré par AmaniCare, puis touchez « Recevoir un code ».",
  "login.code": "Entrez le code à 6 chiffres envoyé au {phone}",
  "login.devCode": "Mode test : votre code est {code}",
  "login.verify": "Continuer",

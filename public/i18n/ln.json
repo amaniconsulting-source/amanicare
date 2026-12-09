@@ -35,6 +35,8 @@
  "login.phone": "Nimero ya telefone na yo",
  "login.phoneHint": "Pona indicatif ya mboka na yo (+243 RDC, +1 USA…), sima koma nimero na yo.",
  "login.sendCode": "Tindela ngai code",
+ "login.staffTitle": "Mosali ya lopitalo?",
+ "login.staffHint": "Kotisa nimero oyo AmaniCare ekomaki, sima finá « Tindela ngai code ».",
  "login.code": "Kotisa code ya mituya 6 oyo totindi na {phone}",
  "login.devCode": "Mode ya komeka: code na yo ezali {code}",
  "login.verify": "Kokoba",
