@@ -10,7 +10,7 @@ import { requestOtp, verifyOtp, createSession, sessionCookie, destroySession, fi
 import { createDraft, createBill, clinicDecision, reviewDecision, changeClinic, payerDecline, choosePayer, resendToClinic, hospitalReason, listBillsFor, listAllBills, billsStamp, view, canView, getBill, settings, prices, STATUSES, attachWaitingBills, notifyPayerOf } from './bills.js';
 import { startPayment, applyPaymentUpdate, retryPayout, refreshPayment, adminCheckPayment, adminMarkReceived } from './payments/flow.js';
 import { getPartner, hasPartner } from './payments/partners.js';
-import { billsReport, reportCsv } from './reports.js';
+import { billsReport, reportXlsx } from './reports.js';
 import { DEFAULT_SETTINGS } from './screening.js';
 import { notify, send, updateDelivery } from './messaging/index.js';
 import { CATEGORIES, PAY_METHODS, type Category, type ClinicRow, type InviteRow, type Lang, type PaymentRow, type UserRow } from './types.js';
@@ -229,7 +229,7 @@ router.get('/api/bills/:id/photo', requireRole(), async ({ user, params, res }: 
 });
 
 // Hospital report: bills confirmed and payments received, by day or month, with a patient filter.
-// Hospital staff see only their own hospital; admins pass ?clinic=<id> (empty: all) and ?payer=<id>. ?format=csv downloads the list.
+// Hospital staff see only their own hospital; admins pass ?clinic=<id> (empty: all) and ?payer=<id>. ?format=xlsx downloads it as an Excel file.
 router.get('/api/clinic/report', requireRole('clinic', 'admin'), async ({ user, url, res }: AuthCtx) => {
   const q = url.searchParams;
   // Hospital staff: their hospital only. Admins: any hospital (or all), and a payer filter.
@@ -238,11 +238,11 @@ router.get('/api/clinic/report', requireRole('clinic', 'admin'), async ({ user, 
   if (!admin && !clinicId) throw forbidden();
   const report = await billsReport({ clinicId: clinicId || '', admin },
     { from: q.get('from'), to: q.get('to'), group: q.get('group'), patient: q.get('patient'), payer: q.get('payer'), paid: q.get('paid') });
-  if (q.get('format') !== 'csv') return { report };
-  const name = `amanicare-rapport-${report.from}_${report.to}.csv`;
-  res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
-    'content-disposition': `attachment; filename="${name}"` });
-  res.end(reportCsv(report, user.lang === 'en' ? 'en' : 'fr'));
+  if (q.get('format') !== 'xlsx') return { report };
+  const name = `amanicare-rapport-${report.from}_${report.to}.xlsx`;
+  res.writeHead(200, { 'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'cache-control': 'private, no-store',
+    'x-content-type-options': 'nosniff', 'content-disposition': `attachment; filename="${name}"` });
+  res.end(reportXlsx(report, user.lang === 'en' ? 'en' : 'fr'));
   return undefined;
 });
 router.post('/api/bills/:id/confirm', requireRole('clinic', 'admin'), async ({ user, params }: AuthCtx) =>

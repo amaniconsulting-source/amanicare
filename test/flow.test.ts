@@ -2,6 +2,7 @@
 // Runs against PostgreSQL (TEST_DATABASE_URL, or DATABASE_URL) in a throwaway schema that is dropped afterwards.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { inflateRawSync } from 'node:zlib';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import pg from 'pg';
@@ -85,6 +86,27 @@ async function login(api: Api, phone: string, profile: Record<string, string> = 
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return r.data;
 }
+/** The files inside a zip (an .xlsx), read from its local headers. */
+function unzip(buf: Buffer): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (let o = 0; buf.readUInt32LE(o) === 0x04034b50;) {
+    const method = buf.readUInt16LE(o + 8), size = buf.readUInt32LE(o + 18), nameLen = buf.readUInt16LE(o + 26), extra = buf.readUInt16LE(o + 28);
+    const name = buf.subarray(o + 30, o + 30 + nameLen).toString('utf8');
+    const data = buf.subarray(o + 30 + nameLen + extra, o + 30 + nameLen + extra + size);
+    out[name] = (method === 8 ? inflateRawSync(data) : data).toString('utf8');
+    o += 30 + nameLen + extra + size;
+  }
+  return out;
+}
+/** Rows of a sheet as text (inline strings and numbers). */
+const sheetRows = (xml: string): string[][] => [...xml.matchAll(/<row [^>]*>(.*?)<\/row>/g)].map((m) =>
+  [...m[1].matchAll(/<c [^>]*>(?:<is><t[^>]*>(.*?)<\/t><\/is>|<v>(.*?)<\/v>)<\/c>/g)].map((c) => c[1] ?? c[2]));
+const xlsxRows = async (res: Response) => {
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  const files = unzip(Buffer.from(await res.arrayBuffer()));
+  return { bills: sheetRows(files['xl/worksheets/sheet1.xml']), periods: sheetRows(files['xl/worksheets/sheet2.xml']), files, res };
+};
 const tinyJpeg = fakeJpeg(2048, 1);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // The sandbox payout completes on a timer; wait until it lands (instead of a fixed sleep).
@@ -1230,8 +1252,8 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.deepEqual(onlyUnpaid.bills.map((x: { id: string }) => x.id), [b.id]);
   assert.equal(onlyUnpaid.totals.confirmed.count, 2); // the totals don't change with the list filter
   assert.deepEqual((await clinic('GET', '/api/clinic/report?paid=paid&patient=Rapport%20Kalala')).data.report.bills.map((x: { id: string }) => x.id), [a.id]);
-  const unpaidCsv = await (await clinic.raw('/api/clinic/report?format=csv&paid=unpaid&patient=Rapport%20Kalala')).text();
-  assert.equal(unpaidCsv.trim().split('\r\n').length, 2);
+  const unpaidX = await xlsxRows(await clinic.raw('/api/clinic/report?format=xlsx&paid=unpaid&patient=Rapport%20Kalala'));
+  assert.equal(unpaidX.bills.filter((r) => r[0]?.startsWith('AMC-')).length, 1);
 
   // The patient list of the period has each patient once, whatever patient is picked; a partial name matches nothing.
   assert.ok(rep.patients.includes('Rapport Kalala') && rep.patients.includes('Rapport Mwamba'));
@@ -1250,14 +1272,19 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.equal((await clinic('GET', '/api/clinic/report?from=2020-01-01&to=2022-01-01')).data.error, 'range_too_long');
   assert.equal((await clinic('GET', '/api/clinic/report?from=nope')).data.error, 'invalid_dates');
 
-  // Excel download of the same list.
-  const csv = await clinic.raw('/api/clinic/report?format=csv&patient=Rapport%20Kalala');
-  assert.equal(csv.status, 200);
-  assert.match(csv.headers.get('content-type') || '', /text\/csv/);
-  assert.match(csv.headers.get('content-disposition') || '', /attachment; filename="amanicare-rapport-/);
-  const text = await csv.text();
-  assert.equal(text.trim().split('\r\n').length, 3); // header + 2 bills
-  assert.match(text, /"Rapport Kalala";"RPT-1"|"RPT-1"/);
+  // Excel download of the same list: a real workbook, one row per bill, amounts as numbers, a total, then a sheet by day.
+  const x = await xlsxRows(await clinic.raw('/api/clinic/report?format=xlsx&patient=Rapport%20Kalala'));
+  assert.match(x.res.headers.get('content-disposition') || '', /attachment; filename="amanicare-rapport-.*\.xlsx"/);
+  assert.equal(x.bills[0][0], 'Référence');
+  assert.ok(!x.bills[0].includes('Payeur')); // hospitals don't get payer columns
+  const kalala = x.bills.filter((r) => r[0]?.startsWith('AMC-'));
+  assert.equal(kalala.length, 2);
+  assert.deepEqual(kalala.map((r) => r[1]), ['Rapport Kalala', 'Rapport Kalala']);
+  assert.ok(kalala.some((r) => r.includes('10') && r.includes("Payée à l'hôpital")));
+  assert.deepEqual(x.bills.find((r) => r[0] === 'Total USD')?.slice(0, 3), ['Total USD', '2 factures', '22']);
+  assert.equal(x.periods[0][0], 'Jour');
+  assert.equal(x.periods.find((r) => r[0] === 'Total')?.[1], '2');
+  assert.match(x.files['xl/workbook.xml'], /name="Factures"/);
 
   // Another hospital sees none of these; families and payers can't open reports.
   await login(other, '+243810000002');
@@ -1285,9 +1312,10 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.equal(byPayer.totals.unpaid.amount.USD, 23);
   assert.deepEqual([...byPayer.patients].sort(), ['Rapport Kalala', 'Rapport Mwamba']);
   assert.equal((await admin('GET', `/api/clinic/report?payer=${me.id}&clinic=${(clinics.find((c: { name: string }) => c.name === 'Clinique Bonne Santé')).id}`)).data.report.bills.length, 0);
-  const acsv = await (await admin.raw(`/api/clinic/report?format=csv&payer=${me.id}`)).text();
-  assert.match(acsv.split('\r\n')[0], /"Hôpital";"Payeur";"Tél. payeur"/);
-  assert.equal(acsv.trim().split('\r\n').length, 4);
+  const ax = await xlsxRows(await admin.raw(`/api/clinic/report?format=xlsx&payer=${me.id}`));
+  assert.deepEqual(ax.bills[0].slice(2, 5), ['Hôpital', 'Payeur', 'Tél. payeur']);
+  assert.equal(ax.bills.filter((r) => r[0]?.startsWith('AMC-')).length, 3);
+  assert.ok(ax.bills.slice(1).every((r) => !r[0]?.startsWith('AMC-') || (r[2] === 'Polyclinique La Grâce' && r[3] === 'Report Payer')));
 
   assert.equal((await family('GET', '/api/clinic/report')).status, 403);
   assert.equal((await payer('GET', '/api/clinic/report')).status, 403);

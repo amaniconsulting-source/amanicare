@@ -1508,7 +1508,7 @@ async function loadReport(admin = false): Promise<void> {
         ${b.paymentRef ? `<div class="muted small">${t('report.paymentRef')} ${esc(b.paymentRef)}</div>` : ''}
       </li>`).join('')}</ul>
       ${r.truncated ? `<p class="notice">${t('report.truncated')}</p>` : ''}
-      <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'csv' }, admin))}" download>${t('report.csv')}</a>
+      <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'xlsx' }, admin))}" download>${t('report.csv')}</a>
     </div>` : `<div class="card"><p class="empty">${t(r.patient ? 'report.noneForPatient' : 'report.none')}</p></div>`}`;
   // Set from script: the page's security policy refuses inline style attributes.
   body.querySelectorAll<HTMLElement>('[data-pct]').forEach((el) => { el.style.width = el.dataset.pct + '%'; });

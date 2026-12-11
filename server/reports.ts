@@ -3,6 +3,7 @@
 import { readAll } from './db.js';
 import { bad } from './http.js';
 import type { Currency } from './types.js';
+import { xlsx, type Cell } from './xlsx.js';
 
 export const REPORT_TZ = 'Africa/Kinshasa';
 export type ReportGroup = 'day' | 'month';
@@ -171,24 +172,65 @@ export async function billsReport(scope: ReportScope, opts: ReportOpts): Promise
   return out;
 }
 
-/** The bills of a report as a CSV file that opens in Excel (semicolons, UTF-8 with BOM, Kinshasa times). */
-export function reportCsv(r: ClinicReport, lang: 'fr' | 'en' = 'fr'): string {
-  const head = lang === 'en'
-    ? ['Reference', 'Patient', 'Bill number', 'Amount', 'Currency', 'Confirmed on', 'Paid to hospital on', 'Payment reference', 'Status']
-    : ['Référence', 'Patient', 'N° facture', 'Montant', 'Devise', 'Confirmée le', "Payée à l'hôpital le", 'Réf. paiement', 'Statut'];
-  const when = (iso: string | null): string => iso
-    ? new Intl.DateTimeFormat('sv-SE', { timeZone: REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(new Date(iso))
-    : '';
-  // Quote every cell; a leading = + - @ is neutralised so a cell can never run as a spreadsheet formula.
-  const cell = (v: unknown): string => {
-    let s = String(v ?? '');
-    if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
-    return '"' + s.replace(/"/g, '""') + '"';
-  };
-  const amount = (n: number): string => (lang === 'en' ? n.toFixed(2) : n.toFixed(2).replace('.', ','));
+const STATUS_LABEL: Record<'fr' | 'en', Record<string, string>> = {
+  fr: { review: 'Vérification supplémentaire', awaiting_clinic: "En attente de l'hôpital", awaiting_payer: 'En attente du payeur', paying: 'Paiement en cours',
+    paying_out: "Versement à l'hôpital en cours", paid: "Payée à l'hôpital", payment_failed: 'Paiement échoué', payout_failed: "Versement à l'hôpital échoué",
+    rejected: 'Rejetée', declined: 'Refusée par le payeur' },
+  en: { review: 'Extra check', awaiting_clinic: 'Waiting for the hospital', awaiting_payer: 'Waiting for the payer', paying: 'Payment in progress',
+    paying_out: 'Paying the hospital', paid: 'Paid to the hospital', payment_failed: 'Payment failed', payout_failed: 'Hospital payout failed',
+    rejected: 'Rejected', declined: 'Declined by the payer' },
+};
+
+/** The report as an Excel workbook: the bills, then the totals by day or month. Times are Kinshasa times. */
+export function reportXlsx(r: ClinicReport, lang: 'fr' | 'en' = 'fr'): Buffer {
+  const fr = lang === 'fr';
   const admin = !!r.clinics;
-  if (admin) head.splice(2, 0, ...(lang === 'en' ? ['Hospital', 'Payer', 'Payer phone'] : ['Hôpital', 'Payeur', 'Tél. payeur']));
-  const lines = [head, ...r.bills.map((b) => [b.ref, b.patient, ...(admin ? [b.clinic, b.payer, b.payerPhone] : []),
-    b.billNumber, amount(b.total), b.currency, when(b.confirmedAt), when(b.paidAt), b.paymentRef, b.status])];
-  return '﻿' + lines.map((l) => l.map(cell).join(';')).join('\r\n') + '\r\n';
+  // Kinshasa wall-clock time, written as a date Excel shows as is.
+  const when = (iso: string | null): Cell => {
+    if (!iso) return '';
+    const p = new Intl.DateTimeFormat('en-CA', { timeZone: REPORT_TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date(iso)).reduce<Record<string, string>>((o, x) => ((o[x.type] = x.value), o), {});
+    return { date: new Date(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) };
+  };
+  const status = (s: string): string => STATUS_LABEL[lang][s] || s;
+
+  const head = fr
+    ? ['Référence', 'Patient', ...(admin ? ['Hôpital', 'Payeur', 'Tél. payeur'] : []), 'N° facture', 'Montant', 'Devise', 'Confirmée le', "Payée à l'hôpital le", 'Payée', 'Réf. paiement', 'Statut']
+    : ['Reference', 'Patient', ...(admin ? ['Hospital', 'Payer', 'Payer phone'] : []), 'Bill number', 'Amount', 'Currency', 'Confirmed on', 'Paid to hospital on', 'Paid', 'Payment reference', 'Status'];
+  const bills: Cell[][] = [head, ...r.bills.map((b): Cell[] => [b.ref, b.patient, ...(admin ? [b.clinic, b.payer, b.payerPhone] : []),
+    b.billNumber, { money: b.total }, b.currency, when(b.confirmedAt), when(b.paidAt), b.paidAt ? (fr ? 'Oui' : 'Yes') : (fr ? 'Non' : 'No'), b.paymentRef, status(b.status)])];
+  const billRows = bills.length;
+  // One total line per currency used.
+  for (const cur of ['USD', 'CDF'] as const) {
+    const list = r.bills.filter((b) => b.currency === cur);
+    if (!list.length) continue;
+    const row: Cell[] = new Array(head.length).fill('');
+    row[0] = `Total ${cur}`; row[1] = `${list.length} ${fr ? 'factures' : 'bills'}`;
+    row[head.indexOf(fr ? 'Montant' : 'Amount')] = { money: list.reduce((n, b) => n + b.total, 0) };
+    row[head.indexOf(fr ? 'Devise' : 'Currency')] = cur;
+    bills.push(row);
+  }
+
+  // Totals by period, one column pair per currency that appears.
+  const curs = (['USD', 'CDF'] as const).filter((c) => r.periods.some((p) => p.confirmed.amount[c] || p.paid.amount[c] || p.unpaid.amount[c]));
+  if (!curs.length) curs.push('USD');
+  const L = fr ? { conf: 'Confirmées', paid: admin ? 'Versées aux hôpitaux' : 'Paiements reçus', unpaid: 'Non payées', n: 'nb', period: r.group === 'month' ? 'Mois' : 'Jour' }
+    : { conf: 'Confirmed', paid: admin ? 'Paid to hospitals' : 'Payments received', unpaid: 'Unpaid', n: 'count', period: r.group === 'month' ? 'Month' : 'Day' };
+  const block = (name: string) => [`${name} (${L.n})`, ...curs.map((c) => `${name} ${c}`)];
+  const vals = (l: ReportLine): Cell[] => [l.count, ...curs.map((c) => ({ money: l.amount[c] || 0 }))];
+  const per: Cell[][] = [[L.period, ...block(L.conf), ...block(L.paid), ...block(L.unpaid)],
+    ...[...r.periods].reverse().map((p): Cell[] => [p.period, ...vals(p.confirmed), ...vals(p.paid), ...vals(p.unpaid)]),
+    ['Total', ...vals(r.totals.confirmed), ...vals(r.totals.paid), ...vals(r.totals.unpaid)]];
+
+  const filters: string[] = [`${fr ? 'Période' : 'Period'} : ${r.from} → ${r.to}`];
+  if (r.patient) filters.push(`${fr ? 'Patient' : 'Patient'} : ${r.patient}`);
+  if (admin && r.clinic) filters.push(`${fr ? 'Hôpital' : 'Hospital'} : ${r.clinics?.find((c) => c.id === r.clinic)?.name || ''}`);
+  if (admin && r.payer) filters.push(`${fr ? 'Payeur' : 'Payer'} : ${r.payers?.find((p) => p.id === r.payer)?.name || ''}`);
+  if (r.paidFilter) filters.push(fr ? (r.paidFilter === 'paid' ? 'Factures payées' : 'Factures non payées') : (r.paidFilter === 'paid' ? 'Paid bills' : 'Unpaid bills'));
+  per.push([], [filters.join(' · ')]);
+
+  return xlsx([
+    { name: fr ? 'Factures' : 'Bills', rows: bills, filterRows: billRows, widths: [14, 24, ...(admin ? [26, 20, 16] : []), 16, 12, 8, 17, 19, 8, 20, 26] },
+    { name: r.group === 'month' ? (fr ? 'Par mois' : 'By month') : (fr ? 'Par jour' : 'By day'), rows: per, filterRows: 0, widths: [14, ...new Array(3 * (1 + curs.length)).fill(23)] },
+  ]);
 }
