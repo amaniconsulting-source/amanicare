@@ -303,3 +303,5 @@ ul.nw li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px soli
 .reasons{list-style:none;margin:12px 0 0;padding:0;font-size:14px}
 .reasons li{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
 #reportBills .seg{margin-top:8px}
+.redirect-logo{height:40px;width:auto;margin:8px auto 4px;display:block}
+.mt6{margin-top:6px}
