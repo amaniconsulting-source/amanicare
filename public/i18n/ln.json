@@ -713,5 +713,15 @@
  "report.payer": "Mofuti",
  "report.allPayers": "Bafuti nyonso",
  "report.allClinics": "Ba lopitalo nyonso",
- "report.paidAdmin": "Efutami na ba lopitalo"
+ "report.paidAdmin": "Efutami na ba lopitalo",
+ "report.paidVsUnpaid": "Efutami / efutami te",
+ "report.paidVsUnpaidHint": "Ba factures oyo endimamaki na eleko oyo, efutami na lopitalo to te kino lelo.",
+ "report.settled": "efutami",
+ "report.unpaid": "efutami te",
+ "report.unpaidShort": "Efutami te",
+ "report.unpaidOne": "Efutami te",
+ "report.filter.all": "Nyonso",
+ "report.filter.paid": "Efutami",
+ "report.filter.unpaid": "Efutami te",
+ "report.noneInFilter": "Facture moko te na boponi oyo."
 }

@@ -1337,8 +1337,9 @@ async function renderClinic(): Promise<void> {
 interface ReportLine { count: number; amount: Partial<Record<'USD' | 'CDF', number>> }
 interface ClinicReport {
   from: string; to: string; group: 'day' | 'month'; patient: string; truncated: boolean; patients: string[];
-  totals: { confirmed: ReportLine; paid: ReportLine };
-  periods: { period: string; confirmed: ReportLine; paid: ReportLine }[];
+  totals: { confirmed: ReportLine; paid: ReportLine; settled: ReportLine; unpaid: ReportLine };
+  unpaidByStatus: Record<string, ReportLine>; paidFilter: '' | 'paid' | 'unpaid';
+  periods: { period: string; confirmed: ReportLine; paid: ReportLine; unpaid: ReportLine }[];
   bills: { id: string; ref: string; patient: string; billNumber: string; currency: 'USD' | 'CDF'; total: number; status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string; clinic?: string; payer?: string; payerPhone?: string }[];
   clinic?: string; payer?: string; clinics?: { id: string; name: string }[]; payers?: { id: string; name: string; phone: string }[];
 }
@@ -1356,8 +1357,8 @@ function presetRange(p: ReportPreset): { from: string; to: string } {
   }
   return { from: today.slice(0, 8) + '01', to: today };
 }
-const reportFilter: { preset: ReportPreset; from: string; to: string; group: 'day' | 'month'; patient: string; clinic: string; payer: string } =
-  { preset: 'month', ...presetRange('month'), group: 'day', patient: '', clinic: '', payer: '' };
+const reportFilter: { preset: ReportPreset; from: string; to: string; group: 'day' | 'month'; patient: string; clinic: string; payer: string; paid: '' | 'paid' | 'unpaid' } =
+  { preset: 'month', ...presetRange('month'), group: 'day', patient: '', clinic: '', payer: '', paid: '' };
 
 const sumText = (l: ReportLine): string => {
   const parts = [l.amount.USD ? usd(l.amount.USD) : '', l.amount.CDF ? cdf(l.amount.CDF) : ''].filter(Boolean);
@@ -1379,6 +1380,7 @@ function reportQuery(extra: Record<string, string> = {}, admin = false): string 
   if (reportFilter.patient) q.set('patient', reportFilter.patient);
   if (admin && reportFilter.clinic) q.set('clinic', reportFilter.clinic);
   if (admin && reportFilter.payer) q.set('payer', reportFilter.payer);
+  if (reportFilter.paid) q.set('paid', reportFilter.paid);
   return q.toString();
 }
 
@@ -1473,16 +1475,33 @@ async function loadReport(admin = false): Promise<void> {
       <div class="kpi"><span>${t('report.confirmed')}</span><b>${r.totals.confirmed.count}</b><span>${esc(sumText(r.totals.confirmed))}</span></div>
       <div class="kpi ok"><span>${t(admin ? 'report.paidAdmin' : 'report.paid')}</span><b>${r.totals.paid.count}</b><span>${esc(sumText(r.totals.paid))}</span></div>
     </div>
+    ${r.totals.confirmed.count ? (() => {
+      const pct = Math.round((r.totals.settled.count / r.totals.confirmed.count) * 100);
+      const reasons = Object.entries(r.unpaidByStatus).sort((a, b) => b[1].count - a[1].count);
+      return `<div class="card paid-split"><h2>${t('report.paidVsUnpaid')}</h2>
+        <p class="muted small">${t('report.paidVsUnpaidHint')}</p>
+        <div class="split-bar" role="img" aria-label="${pct}%"><span data-pct="${pct}"></span></div>
+        <div class="row between split-legend">
+          <div><b class="ok-text">${r.totals.settled.count} ${t('report.settled')}</b><div class="muted small">${esc(sumText(r.totals.settled))} · ${pct}%</div></div>
+          <div class="right"><b class="warn-text">${r.totals.unpaid.count} ${t('report.unpaid')}</b><div class="muted small">${esc(sumText(r.totals.unpaid))}</div></div>
+        </div>
+        ${reasons.length ? `<ul class="reasons">${reasons.map(([st, l]) => `<li><span>${esc(statusText(st))}</span><span class="num">${l.count} · ${esc(sumText(l))}</span></li>`).join('')}</ul>` : ''}
+      </div>`;
+    })() : ''}
     ${r.periods.length ? `
     <div class="card scroll"><h2>${t(r.group === 'month' ? 'report.byMonth' : 'report.byDay')}</h2>
-      <table><thead><tr><th>${t(r.group === 'month' ? 'report.month' : 'report.day')}</th><th class="num">${t('report.confirmedShort')}</th><th class="num">${t('report.paidShort')}</th></tr></thead><tbody>
+      <table><thead><tr><th>${t(r.group === 'month' ? 'report.month' : 'report.day')}</th><th class="num">${t('report.confirmedShort')}</th><th class="num">${t('report.paidShort')}</th><th class="num">${t('report.unpaidShort')}</th></tr></thead><tbody>
       ${r.periods.map((p) => `<tr><td>${esc(periodLabel(p.period, r.group))}</td>
         <td class="num">${p.confirmed.count ? `${p.confirmed.count}<div class="muted small">${esc(sumText(p.confirmed))}</div>` : '<span class="muted">—</span>'}</td>
-        <td class="num">${p.paid.count ? `${p.paid.count}<div class="muted small">${esc(sumText(p.paid))}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
+        <td class="num">${p.paid.count ? `${p.paid.count}<div class="muted small">${esc(sumText(p.paid))}</div>` : '<span class="muted">—</span>'}</td>
+        <td class="num">${p.unpaid.count ? `<span class="warn-text">${p.unpaid.count}</span><div class="muted small">${esc(sumText(p.unpaid))}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
       </tbody></table></div>
-    <div class="card"><h2>${t('report.bills')} <span class="muted small">(${r.bills.length})</span></h2>
+    <div class="card" id="reportBills"><h2>${t('report.bills')} <span class="muted small">(${r.bills.length})</span></h2>
+      <div class="seg small" role="tablist">${(['', 'paid', 'unpaid'] as const).map((v) =>
+        `<button type="button" data-paidf="${v}" class="${r.paidFilter === v ? 'on' : ''}">${t('report.filter.' + (v || 'all'))}</button>`).join('')}</div>
+      ${r.bills.length ? '' : `<p class="empty">${t('report.noneInFilter')}</p>`}
       <ul class="report-list">${r.bills.map((b) => `<li>
-        <div class="row between"><b>${esc(b.patient)}</b><b class="num">${b.currency === 'CDF' ? cdf(b.total) : usd(b.total)}</b></div>
+        <div class="row between"><b>${esc(b.patient)}${b.paidAt ? '' : ` <span class="pill med">${t('report.unpaidOne')}</span>`}</b><b class="num">${b.currency === 'CDF' ? cdf(b.total) : usd(b.total)}</b></div>
         ${admin ? `<div class="small">🏥 ${esc(b.clinic || '')} · ${t('report.payer')} : ${esc(b.payer || '—')}${b.payerPhone ? ` <span class="muted">(${esc(b.payerPhone)})</span>` : ''}</div>` : ''}
         <div class="muted small">${esc(b.ref)}${b.billNumber ? ` · ${t('report.billNo')} ${esc(b.billNumber)}` : ''} · ${esc(statusText(b.status))}</div>
         <div class="small">${t('report.confirmedOn')} ${esc(kinTime(b.confirmedAt))}${b.paidAt ? ` · <span class="ok-text">${t('report.paidOn')} ${esc(kinTime(b.paidAt))}</span>` : ''}</div>
@@ -1491,6 +1510,13 @@ async function loadReport(admin = false): Promise<void> {
       ${r.truncated ? `<p class="notice">${t('report.truncated')}</p>` : ''}
       <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'csv' }, admin))}" download>${t('report.csv')}</a>
     </div>` : `<div class="card"><p class="empty">${t(r.patient ? 'report.noneForPatient' : 'report.none')}</p></div>`}`;
+  // Set from script: the page's security policy refuses inline style attributes.
+  body.querySelectorAll<HTMLElement>('[data-pct]').forEach((el) => { el.style.width = el.dataset.pct + '%'; });
+  body.querySelectorAll<HTMLElement>('[data-paidf]').forEach((btn) => (btn.onclick = async () => {
+    reportFilter.paid = btn.dataset.paidf as typeof reportFilter.paid;
+    await loadReport(admin);
+    document.getElementById('reportBills')?.scrollIntoView({ block: 'start' });
+  }));
 }
 
 // ---------- admin ----------

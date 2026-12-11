@@ -294,3 +294,12 @@ ul.nw li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px soli
 .report-list li{padding:10px 0;border-top:1px solid var(--line)}
 .report-list li:first-child{border-top:0}
 .ok-text{color:var(--ok)}
+/* Paid vs unpaid */
+.paid-split h2{margin-bottom:2px}
+.split-bar{height:12px;border-radius:99px;background:var(--warn-bg);overflow:hidden;margin:12px 0 10px}
+.split-bar span{display:block;height:100%;background:var(--ok);border-radius:99px}
+.split-legend .right{text-align:right}
+.warn-text{color:var(--warn)}
+.reasons{list-style:none;margin:12px 0 0;padding:0;font-size:14px}
+.reasons li{display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
+#reportBills .seg{margin-top:8px}

@@ -1220,6 +1220,19 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.deepEqual(rep.bills.map((x: { id: string }) => x.id).sort(), [a.id, b.id].sort());
   assert.ok(rep.bills.find((x: { id: string }) => x.id === a.id).paymentRef.startsWith('SBX-P-'));
 
+  // Paid vs unpaid, of the bills confirmed in the period: 1 paid ($10), 1 waiting for the payer ($12).
+  assert.equal(rep.totals.settled.count, 1);
+  assert.equal(rep.totals.unpaid.count, 1);
+  assert.equal(rep.totals.unpaid.amount.USD, 12);
+  assert.deepEqual(Object.keys(rep.unpaidByStatus), ['awaiting_payer']);
+  assert.equal(rep.periods[0].unpaid.count, 1);
+  const onlyUnpaid = (await clinic('GET', '/api/clinic/report?paid=unpaid&patient=Rapport%20Kalala')).data.report;
+  assert.deepEqual(onlyUnpaid.bills.map((x: { id: string }) => x.id), [b.id]);
+  assert.equal(onlyUnpaid.totals.confirmed.count, 2); // the totals don't change with the list filter
+  assert.deepEqual((await clinic('GET', '/api/clinic/report?paid=paid&patient=Rapport%20Kalala')).data.report.bills.map((x: { id: string }) => x.id), [a.id]);
+  const unpaidCsv = await (await clinic.raw('/api/clinic/report?format=csv&paid=unpaid&patient=Rapport%20Kalala')).text();
+  assert.equal(unpaidCsv.trim().split('\r\n').length, 2);
+
   // The patient list of the period has each patient once, whatever patient is picked; a partial name matches nothing.
   assert.ok(rep.patients.includes('Rapport Kalala') && rep.patients.includes('Rapport Mwamba'));
   assert.equal(rep.patients.filter((n: string) => n.toLowerCase() === 'rapport kalala').length, 1);
@@ -1268,6 +1281,8 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.equal(all.bills[0].payer, 'Report Payer');
   const byPayer = (await admin('GET', `/api/clinic/report?payer=${me.id}`)).data.report;
   assert.equal(byPayer.totals.confirmed.count, 3);
+  assert.equal(byPayer.totals.unpaid.count, 2);
+  assert.equal(byPayer.totals.unpaid.amount.USD, 23);
   assert.deepEqual([...byPayer.patients].sort(), ['Rapport Kalala', 'Rapport Mwamba']);
   assert.equal((await admin('GET', `/api/clinic/report?payer=${me.id}&clinic=${(clinics.find((c: { name: string }) => c.name === 'Clinique Bonne Santé')).id}`)).data.report.bills.length, 0);
   const acsv = await (await admin.raw(`/api/clinic/report?format=csv&payer=${me.id}`)).text();

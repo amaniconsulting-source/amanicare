@@ -237,7 +237,7 @@ router.get('/api/clinic/report', requireRole('clinic', 'admin'), async ({ user, 
   const clinicId = admin ? (q.get('clinic') || '') : user.clinic_id;
   if (!admin && !clinicId) throw forbidden();
   const report = await billsReport({ clinicId: clinicId || '', admin },
-    { from: q.get('from'), to: q.get('to'), group: q.get('group'), patient: q.get('patient'), payer: q.get('payer') });
+    { from: q.get('from'), to: q.get('to'), group: q.get('group'), patient: q.get('patient'), payer: q.get('payer'), paid: q.get('paid') });
   if (q.get('format') !== 'csv') return { report };
   const name = `amanicare-rapport-${report.from}_${report.to}.csv`;
   res.writeHead(200, { 'content-type': 'text/csv; charset=utf-8', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',

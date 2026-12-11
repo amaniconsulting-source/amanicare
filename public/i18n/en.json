@@ -712,5 +712,15 @@
  "report.payer": "Payer",
  "report.allPayers": "All payers",
  "report.allClinics": "All hospitals",
- "report.paidAdmin": "Paid to hospitals"
+ "report.paidAdmin": "Paid to hospitals",
+ "report.paidVsUnpaid": "Paid / unpaid",
+ "report.paidVsUnpaidHint": "Bills confirmed in the period, paid to the hospital or not as of today.",
+ "report.settled": "paid",
+ "report.unpaid": "unpaid",
+ "report.unpaidShort": "Unpaid",
+ "report.unpaidOne": "Unpaid",
+ "report.filter.all": "All",
+ "report.filter.paid": "Paid",
+ "report.filter.unpaid": "Unpaid",
+ "report.noneInFilter": "No bills in this filter."
 }

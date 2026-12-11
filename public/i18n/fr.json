@@ -712,5 +712,15 @@
  "report.payer": "Payeur",
  "report.allPayers": "Tous les payeurs",
  "report.allClinics": "Tous les hôpitaux",
- "report.paidAdmin": "Versés aux hôpitaux"
+ "report.paidAdmin": "Versés aux hôpitaux",
+ "report.paidVsUnpaid": "Payées / non payées",
+ "report.paidVsUnpaidHint": "Factures confirmées sur la période, payées à l'hôpital ou non à ce jour.",
+ "report.settled": "payées",
+ "report.unpaid": "non payées",
+ "report.unpaidShort": "Non payées",
+ "report.unpaidOne": "Non payée",
+ "report.filter.all": "Toutes",
+ "report.filter.paid": "Payées",
+ "report.filter.unpaid": "Non payées",
+ "report.noneInFilter": "Aucune facture dans ce filtre."
 }

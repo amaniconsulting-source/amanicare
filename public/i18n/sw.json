@@ -140,5 +140,15 @@
  "report.payer": "Mlipaji",
  "report.allPayers": "Walipaji wote",
  "report.allClinics": "Hospitali zote",
- "report.paidAdmin": "Yaliyolipwa kwa hospitali"
+ "report.paidAdmin": "Yaliyolipwa kwa hospitali",
+ "report.paidVsUnpaid": "Zilizolipwa / hazijalipwa",
+ "report.paidVsUnpaidHint": "Ankara zilizothibitishwa katika muda huu, zimelipwa kwa hospitali au la hadi leo.",
+ "report.settled": "zimelipwa",
+ "report.unpaid": "hazijalipwa",
+ "report.unpaidShort": "Hazijalipwa",
+ "report.unpaidOne": "Haijalipwa",
+ "report.filter.all": "Zote",
+ "report.filter.paid": "Zimelipwa",
+ "report.filter.unpaid": "Hazijalipwa",
+ "report.noneInFilter": "Hakuna ankara katika kichujio hiki."
 }

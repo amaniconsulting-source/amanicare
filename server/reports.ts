@@ -15,10 +15,17 @@ export interface ReportBill {
 }
 type Sums = Partial<Record<Currency, number>>;
 export interface ReportLine { count: number; amount: Sums }
-export interface ReportPeriod { period: string; confirmed: ReportLine; paid: ReportLine }
+export interface ReportPeriod { period: string; confirmed: ReportLine; paid: ReportLine; unpaid: ReportLine }
 export interface ClinicReport {
   from: string; to: string; group: ReportGroup; patient: string;
-  totals: { confirmed: ReportLine; paid: ReportLine };
+  /**
+   * confirmed / paid: what happened in the period. Of the bills confirmed in the period: settled (paid to the
+   * hospital, whenever) and unpaid (not paid to the hospital yet), with unpaid split by the bill's status.
+   */
+  totals: { confirmed: ReportLine; paid: ReportLine; settled: ReportLine; unpaid: ReportLine };
+  unpaidByStatus: Record<string, ReportLine>;
+  /** Bill list filter: '' all, 'paid', 'unpaid'. The totals don't depend on it. */
+  paidFilter: '' | 'paid' | 'unpaid';
   periods: ReportPeriod[]; bills: ReportBill[]; truncated: boolean;
   /** Patients with a confirmed bill or a payment in the period, for the patient list (whatever patient is picked). */
   patients: string[];
@@ -73,7 +80,7 @@ export interface ReportScope {
 export async function clinicReport(clinicId: string, opts: ReportOpts): Promise<ClinicReport> {
   return billsReport({ clinicId }, opts);
 }
-type ReportOpts = { from?: unknown; to?: unknown; group?: unknown; patient?: unknown; payer?: unknown };
+type ReportOpts = { from?: unknown; to?: unknown; group?: unknown; patient?: unknown; payer?: unknown; paid?: unknown };
 
 export async function billsReport(scope: ReportScope, opts: ReportOpts): Promise<ClinicReport> {
   const { from, to } = parseRange(opts.from, opts.to);
@@ -118,12 +125,22 @@ export async function billsReport(scope: ReportScope, opts: ReportOpts): Promise
   const key = (iso: string): string => { const d = localDay(new Date(iso)); return group === 'month' ? d.slice(0, 7) : d; };
   const inRange = (iso: string | null): iso is string => !!iso && localDay(new Date(iso)) >= from && localDay(new Date(iso)) <= to;
   const byPeriod = new Map<string, ReportPeriod>();
-  const period = (k: string) => byPeriod.get(k) || (byPeriod.set(k, { period: k, confirmed: empty(), paid: empty() }), byPeriod.get(k)!);
-  const totals = { confirmed: empty(), paid: empty() };
+  const period = (k: string) => byPeriod.get(k) || (byPeriod.set(k, { period: k, confirmed: empty(), paid: empty(), unpaid: empty() }), byPeriod.get(k)!);
+  const totals = { confirmed: empty(), paid: empty(), settled: empty(), unpaid: empty() };
+  const unpaidByStatus: Record<string, ReportLine> = {};
   for (const b of bills) {
-    if (inRange(b.confirmedAt)) { add(period(key(b.confirmedAt)).confirmed, b); add(totals.confirmed, b); }
+    if (inRange(b.confirmedAt)) {
+      const p = period(key(b.confirmedAt));
+      add(p.confirmed, b); add(totals.confirmed, b);
+      if (b.paidAt) add(totals.settled, b);
+      else { add(p.unpaid, b); add(totals.unpaid, b); add(unpaidByStatus[b.status] ||= empty(), b); }
+    }
     if (inRange(b.paidAt)) { add(period(key(b.paidAt)).paid, b); add(totals.paid, b); }
   }
+  // The bill list can be narrowed to paid ones (paid to the hospital in the period) or unpaid ones (confirmed in it).
+  const paidFilter = opts.paid === 'paid' || opts.paid === 'unpaid' ? opts.paid : '';
+  const listed = paidFilter === 'paid' ? bills.filter((b) => inRange(b.paidAt))
+    : paidFilter === 'unpaid' ? bills.filter((b) => !b.paidAt && inRange(b.confirmedAt)) : bills;
   const periods = [...byPeriod.values()].sort((a, b) => (a.period < b.period ? 1 : -1));
 
   // The lists to pick from: everything active in the period, under the other filters (not under its own).
@@ -137,7 +154,7 @@ export async function billsReport(scope: ReportScope, opts: ReportOpts): Promise
      LIMIT 1000`, clinic, from, to, payer);
   const byName = (a: string, b: string) => a.localeCompare(b, 'fr', { sensitivity: 'base' });
   const patients = names.map((n) => n.name).sort(byName);
-  const out: ClinicReport = { from, to, group, patient, totals, periods, bills, truncated: rows.length > MAX_BILLS, patients };
+  const out: ClinicReport = { from, to, group, patient, totals, unpaidByStatus, paidFilter, periods, bills: listed, truncated: rows.length > MAX_BILLS, patients };
   if (scope.admin) {
     const [payers, clinics] = await Promise.all([
       readAll<{ id: string; name: string; phone: string }>(`
