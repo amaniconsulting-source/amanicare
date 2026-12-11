@@ -722,5 +722,7 @@
  "report.filter.all": "Toutes",
  "report.filter.paid": "Payées",
  "report.filter.unpaid": "Non payées",
- "report.noneInFilter": "Aucune facture dans ce filtre."
+ "report.noneInFilter": "Aucune facture dans ce filtre.",
+ "report.settledOne": "payée",
+ "report.unpaidOneCount": "non payée"
 }

@@ -150,5 +150,7 @@
  "report.filter.all": "Zote",
  "report.filter.paid": "Zimelipwa",
  "report.filter.unpaid": "Hazijalipwa",
- "report.noneInFilter": "Hakuna ankara katika kichujio hiki."
+ "report.noneInFilter": "Hakuna ankara katika kichujio hiki.",
+ "report.settledOne": "imelipwa",
+ "report.unpaidOneCount": "haijalipwa"
 }

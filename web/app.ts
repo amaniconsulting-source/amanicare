@@ -1482,8 +1482,8 @@ async function loadReport(admin = false): Promise<void> {
         <p class="muted small">${t('report.paidVsUnpaidHint')}</p>
         <div class="split-bar" role="img" aria-label="${pct}%"><span data-pct="${pct}"></span></div>
         <div class="row between split-legend">
-          <div><b class="ok-text">${r.totals.settled.count} ${t('report.settled')}</b><div class="muted small">${esc(sumText(r.totals.settled))} · ${pct}%</div></div>
-          <div class="right"><b class="warn-text">${r.totals.unpaid.count} ${t('report.unpaid')}</b><div class="muted small">${esc(sumText(r.totals.unpaid))}</div></div>
+          <div><b class="ok-text">${r.totals.settled.count} ${t(r.totals.settled.count === 1 ? 'report.settledOne' : 'report.settled')}</b><div class="muted small">${esc(sumText(r.totals.settled))} · ${pct}%</div></div>
+          <div class="right"><b class="warn-text">${r.totals.unpaid.count} ${t(r.totals.unpaid.count === 1 ? 'report.unpaidOneCount' : 'report.unpaid')}</b><div class="muted small">${esc(sumText(r.totals.unpaid))}</div></div>
         </div>
         ${reasons.length ? `<ul class="reasons">${reasons.map(([st, l]) => `<li><span>${esc(statusText(st))}</span><span class="num">${l.count} · ${esc(sumText(l))}</span></li>`).join('')}</ul>` : ''}
       </div>`;

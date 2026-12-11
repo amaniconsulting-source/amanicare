@@ -722,5 +722,7 @@
  "report.filter.all": "All",
  "report.filter.paid": "Paid",
  "report.filter.unpaid": "Unpaid",
- "report.noneInFilter": "No bills in this filter."
+ "report.noneInFilter": "No bills in this filter.",
+ "report.settledOne": "paid",
+ "report.unpaidOneCount": "unpaid"
 }

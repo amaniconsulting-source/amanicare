@@ -723,5 +723,7 @@
  "report.filter.all": "Nyonso",
  "report.filter.paid": "Efutami",
  "report.filter.unpaid": "Efutami te",
- "report.noneInFilter": "Facture moko te na boponi oyo."
+ "report.noneInFilter": "Facture moko te na boponi oyo.",
+ "report.settledOne": "efutami",
+ "report.unpaidOneCount": "efutami te"
 }
