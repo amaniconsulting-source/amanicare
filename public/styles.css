@@ -281,3 +281,16 @@ ul.nw li{display:flex;flex-direction:column;padding:8px 0;border-bottom:1px soli
 /* Hospital staff: same login, with the number registered by AmaniCare. */
 .staff-hint{margin:12px 0 0;padding-top:12px;border-top:1px solid var(--line);font-size:.9rem;color:var(--muted);text-align:center;line-height:1.4}
 .staff-hint b{color:var(--ink)}
+/* Hospital reports */
+.btn.secondary{background:transparent;color:var(--brand)}
+.btn.block{display:flex;width:100%;margin-top:12px}
+.report-filters label{margin-top:10px}
+.report-filters .seg{margin:4px 0 8px}
+.report-filters .seg.small button{min-height:36px}
+.report-kpis .kpi b{font-size:26px}
+.report-kpis .kpi.ok{background:var(--ok-bg);border-color:transparent}
+.report-kpis .kpi.ok b{color:var(--ok)}
+.report-list{list-style:none;margin:0;padding:0}
+.report-list li{padding:10px 0;border-top:1px solid var(--line)}
+.report-list li:first-child{border-top:0}
+.ok-text{color:var(--ok)}

@@ -1291,13 +1291,23 @@ function payToOptions(payers: Payer[], invites: SentInvite[]): { value: string; 
 const payToBody = (v: string) => (v.startsWith('i:') ? { inviteCode: v.slice(2) } : { payerId: v.slice(2) });
 
 // ---------- clinic ----------
+// Hospital screen: two views, the requests to confirm (default) and the reports.
+let clinicView: 'requests' | 'report' = 'requests';
+const clinicViewSeg = (): string => `<div class="seg" role="tablist">${(['requests', 'report'] as const).map((v) =>
+  `<button type="button" role="tab" data-cview="${v}" aria-selected="${v === clinicView}" class="${v === clinicView ? 'on' : ''}">${t('clinic.view.' + v)}</button>`).join('')}</div>`;
+function wireClinicViewSeg(): void {
+  $$('[data-cview]').forEach((b) => (b.onclick = () => { clinicView = b.dataset.cview as typeof clinicView; renderClinic(); }));
+}
+
 async function renderClinic(): Promise<void> {
+  if (clinicView === 'report') return renderClinicReport();
   app.innerHTML = `<p class="center"><span class="spinner"></span></p>`;
   const { bills } = await api<{ bills: Bill[] }>('GET', '/api/bills');
   const todo = bills.filter((b) => b.status === 'awaiting_clinic');
   const rest = bills.filter((b) => b.status !== 'awaiting_clinic');
   app.innerHTML = `
     <h1>${t('clinic.title')}</h1><p class="muted">${t('clinic.subtitle')}</p>
+    ${clinicViewSeg()}
     <div class="card"><h2>${t('clinic.toConfirm')}</h2>
       ${todo.length ? todo.map((b) => billCard(b, { actions: `
         ${b.risk?.level === 'med' ? `<p class="notice">${t('clinic.checkCarefully')}</p>` : ''}
@@ -1305,6 +1315,7 @@ async function renderClinic(): Promise<void> {
     </div>
     <div class="card"><h2>${t('history')}</h2>${rest.length ? rest.map((b) => billCard(b, { actions: b.payout && b.status === 'paid' ? `<p class="notice info">${t('payoutSent', { ref: esc(b.payout.ref), account: esc(b.payout.account || '') })}</p>` : '' })).join('') : `<p class="empty">${t('noHistory')}</p>`}</div>
     ${helpLink()}`;
+  wireClinicViewSeg();
   wireDetails(app);
   wireHelpLinks(app);
   // Already answered elsewhere (e.g. ✅ on WhatsApp a moment ago)? Say so and show the current state.
@@ -1320,6 +1331,133 @@ async function renderClinic(): Promise<void> {
     renderClinic();
   }));
   keepLive(renderClinic);
+}
+
+// ---------- hospital reports ----------
+interface ReportLine { count: number; amount: Partial<Record<'USD' | 'CDF', number>> }
+interface ClinicReport {
+  from: string; to: string; group: 'day' | 'month'; patient: string; truncated: boolean;
+  totals: { confirmed: ReportLine; paid: ReportLine };
+  periods: { period: string; confirmed: ReportLine; paid: ReportLine }[];
+  bills: { id: string; ref: string; patient: string; billNumber: string; currency: 'USD' | 'CDF'; total: number; status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string }[];
+}
+type ReportPreset = 'today' | 'month' | 'lastMonth' | 'custom';
+const kinDay = (d = new Date()): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kinshasa', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+function presetRange(p: ReportPreset): { from: string; to: string } {
+  const today = kinDay();
+  if (p === 'today') return { from: today, to: today };
+  if (p === 'lastMonth') {
+    const [y, m] = today.split('-').map(Number);
+    const py = m === 1 ? y - 1 : y; const pm = m === 1 ? 12 : m - 1;
+    const last = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    const mm = String(pm).padStart(2, '0');
+    return { from: `${py}-${mm}-01`, to: `${py}-${mm}-${last}` };
+  }
+  return { from: today.slice(0, 8) + '01', to: today };
+}
+const reportFilter: { preset: ReportPreset; from: string; to: string; group: 'day' | 'month'; patient: string } =
+  { preset: 'month', ...presetRange('month'), group: 'day', patient: '' };
+
+const sumText = (l: ReportLine): string => {
+  const parts = [l.amount.USD ? usd(l.amount.USD) : '', l.amount.CDF ? cdf(l.amount.CDF) : ''].filter(Boolean);
+  return parts.length ? parts.join(' + ') : usd(0);
+};
+const periodLabel = (p: string, group: 'day' | 'month'): string => {
+  const [y, m, d] = p.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d || 1, 12));
+  const loc = state.lang === 'en' ? 'en-GB' : 'fr-FR';
+  return group === 'month'
+    ? date.toLocaleDateString(loc, { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    : date.toLocaleDateString(loc, { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+};
+const kinTime = (iso: string | null): string => iso
+  ? new Date(iso).toLocaleString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { timeZone: 'Africa/Kinshasa', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+  : '—';
+function reportQuery(extra: Record<string, string> = {}): string {
+  const q = new URLSearchParams({ from: reportFilter.from, to: reportFilter.to, group: reportFilter.group, ...extra });
+  if (reportFilter.patient) q.set('patient', reportFilter.patient);
+  return q.toString();
+}
+
+async function renderClinicReport(): Promise<void> {
+  live = null; // reports don't redraw by themselves: the filters stay as typed
+  const f = reportFilter;
+  app.innerHTML = `
+    <h1>${t('clinic.title')}</h1><p class="muted">${t('report.subtitle')}</p>
+    ${clinicViewSeg()}
+    <div class="card report-filters">
+      <div class="seg" role="tablist">${(['today', 'month', 'lastMonth', 'custom'] as const).map((p) =>
+        `<button type="button" data-preset="${p}" class="${f.preset === p ? 'on' : ''}">${t('report.preset.' + p)}</button>`).join('')}</div>
+      <div class="row dates ${f.preset === 'custom' ? '' : 'hidden'}">
+        <div class="grow"><label for="rFrom">${t('report.from')}</label><input id="rFrom" type="date" value="${esc(f.from)}" max="${kinDay()}"></div>
+        <div class="grow"><label for="rTo">${t('report.to')}</label><input id="rTo" type="date" value="${esc(f.to)}" max="${kinDay()}"></div>
+      </div>
+      <label for="rPatient">${t('report.patient')}</label>
+      <input id="rPatient" type="search" autocomplete="off" placeholder="${t('report.patientHint')}" value="${esc(f.patient)}">
+      <div class="seg small" role="tablist">${(['day', 'month'] as const).map((g) =>
+        `<button type="button" data-group="${g}" class="${f.group === g ? 'on' : ''}">${t('report.by.' + g)}</button>`).join('')}</div>
+    </div>
+    <div id="reportBody"><p class="center"><span class="spinner"></span></p></div>
+    ${helpLink()}`;
+  wireClinicViewSeg();
+  wireHelpLinks(app);
+  $$('[data-preset]').forEach((b) => (b.onclick = () => {
+    f.preset = b.dataset.preset as ReportPreset;
+    if (f.preset !== 'custom') Object.assign(f, presetRange(f.preset));
+    if (f.preset === 'today') f.group = 'day';
+    renderClinicReport();
+  }));
+  $$('[data-group]').forEach((b) => (b.onclick = () => { f.group = b.dataset.group as 'day' | 'month'; renderClinicReport(); }));
+  const dateChanged = () => {
+    const from = ($('#rFrom') as HTMLInputElement).value; const to = ($('#rTo') as HTMLInputElement).value;
+    if (!from || !to) return;
+    f.from = from <= to ? from : to; f.to = from <= to ? to : from;
+    loadReport();
+  };
+  ($('#rFrom') as HTMLInputElement).onchange = dateChanged;
+  ($('#rTo') as HTMLInputElement).onchange = dateChanged;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  ($('#rPatient') as HTMLInputElement).oninput = (e) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { f.patient = (e.target as HTMLInputElement).value.trim(); loadReport(); }, 350);
+  };
+  await loadReport();
+}
+
+let reportSeq = 0;
+async function loadReport(): Promise<void> {
+  const body = $('#reportBody');
+  if (!body) return;
+  const seq = ++reportSeq;
+  let r: ClinicReport;
+  try { r = (await api<{ report: ClinicReport }>('GET', '/api/clinic/report?' + reportQuery())).report; }
+  catch (e) { if (seq === reportSeq) body.innerHTML = `<p class="notice">${esc(errText(e))}</p>`; return; }
+  if (seq !== reportSeq || !body.isConnected) return; // a newer filter already asked
+  const range = r.from === r.to ? periodLabel(r.from, 'day') : `${periodLabel(r.from, 'day')} → ${periodLabel(r.to, 'day')}`;
+  const statusText = (s: string): string => t('status.' + s);
+  body.innerHTML = `
+    <p class="muted small">${esc(range)}${r.patient ? ` · ${t('report.patient')} : <b>${esc(r.patient)}</b>` : ''}</p>
+    <div class="kpis report-kpis">
+      <div class="kpi"><span>${t('report.confirmed')}</span><b>${r.totals.confirmed.count}</b><span>${esc(sumText(r.totals.confirmed))}</span></div>
+      <div class="kpi ok"><span>${t('report.paid')}</span><b>${r.totals.paid.count}</b><span>${esc(sumText(r.totals.paid))}</span></div>
+    </div>
+    ${r.periods.length ? `
+    <div class="card scroll"><h2>${t(r.group === 'month' ? 'report.byMonth' : 'report.byDay')}</h2>
+      <table><thead><tr><th>${t(r.group === 'month' ? 'report.month' : 'report.day')}</th><th class="num">${t('report.confirmedShort')}</th><th class="num">${t('report.paidShort')}</th></tr></thead><tbody>
+      ${r.periods.map((p) => `<tr><td>${esc(periodLabel(p.period, r.group))}</td>
+        <td class="num">${p.confirmed.count ? `${p.confirmed.count}<div class="muted small">${esc(sumText(p.confirmed))}</div>` : '<span class="muted">—</span>'}</td>
+        <td class="num">${p.paid.count ? `${p.paid.count}<div class="muted small">${esc(sumText(p.paid))}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}
+      </tbody></table></div>
+    <div class="card"><h2>${t('report.bills')} <span class="muted small">(${r.bills.length})</span></h2>
+      <ul class="report-list">${r.bills.map((b) => `<li>
+        <div class="row between"><b>${esc(b.patient)}</b><b class="num">${b.currency === 'CDF' ? cdf(b.total) : usd(b.total)}</b></div>
+        <div class="muted small">${esc(b.ref)}${b.billNumber ? ` · ${t('report.billNo')} ${esc(b.billNumber)}` : ''} · ${esc(statusText(b.status))}</div>
+        <div class="small">${t('report.confirmedOn')} ${esc(kinTime(b.confirmedAt))}${b.paidAt ? ` · <span class="ok-text">${t('report.paidOn')} ${esc(kinTime(b.paidAt))}</span>` : ''}</div>
+        ${b.paymentRef ? `<div class="muted small">${t('report.paymentRef')} ${esc(b.paymentRef)}</div>` : ''}
+      </li>`).join('')}</ul>
+      ${r.truncated ? `<p class="notice">${t('report.truncated')}</p>` : ''}
+      <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'csv' }))}" download>${t('report.csv')}</a>
+    </div>` : `<div class="card"><p class="empty">${t(r.patient ? 'report.noneForPatient' : 'report.none')}</p></div>`}`;
 }
 
 // ---------- admin ----------

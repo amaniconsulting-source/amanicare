@@ -1180,3 +1180,70 @@ test('a bill one relative refused can go to another, without the hospital confir
   assert.equal(r2.data.recheck, true);
   assert.equal(r2.data.bill.status, 'awaiting_clinic');
 });
+
+test('hospital reports: confirmed bills and payments received, by day or month, filtered by patient', async () => {
+  const payer = client(), family = client(), clinic = client(), other = client();
+  await login(payer, '+12145558811', { name: 'Report Payer', role: 'payer', lang: 'en' });
+  await login(family, '+243810008811', { name: 'Report Family', role: 'family', lang: 'fr' });
+  const inv = await payer('POST', '/api/invites', { relation: 'Sister' });
+  await family('POST', '/api/invites/accept', { code: inv.data.code });
+  const payerId = (await family('GET', '/api/payers')).data.payers[0].id;
+  const { data: { clinics } } = await family('GET', '/api/clinics');
+  const grace = clinics.find((c: { name: string }) => c.name === 'Polyclinique La Grâce');
+  const submit = async (patientName: string, billNumber: string, p: number) => {
+    const d = await family('POST', '/api/bills/extract', { image: fakeJpeg(2048, 7000 + p), mediaType: 'image/jpeg' });
+    const r = await family('POST', '/api/bills', { draftId: d.data.draftId, payerId, clinicId: grace.id, patientName, billNumber, currency: 'USD',
+      items: [{ d: 'Consultation', q: 1, p }], total: p });
+    assert.equal(r.data.bill.status, 'awaiting_clinic', JSON.stringify(r.data));
+    return r.data.bill;
+  };
+  const a = await submit('Rapport Kalala', 'RPT-1', 10);
+  const b = await submit('Rapport Kalala', 'RPT-2', 12);
+  const c = await submit('Rapport Mwamba', 'RPT-3', 11);
+
+  await login(clinic, '+243810000003');
+  for (const x of [a, b, c]) assert.equal((await clinic('POST', `/api/bills/${x.id}/confirm`, {})).status, 200);
+  const pay = await payer('POST', `/api/bills/${a.id}/pay`, { termsVersion: TERMS });
+  await payer('POST', `/api/sandbox/payments/${pay.data.paymentId}/complete`, { outcome: 'succeed' });
+  await waitForStatus(a.id, 'paid');
+
+  // This month, one patient: 2 confirmed ($22), 1 paid ($10), with the payment reference.
+  const r = await clinic('GET', '/api/clinic/report?patient=' + encodeURIComponent('rapport kalala'));
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  const rep = r.data.report;
+  assert.equal(rep.totals.confirmed.count, 2);
+  assert.equal(rep.totals.confirmed.amount.USD, 22);
+  assert.equal(rep.totals.paid.count, 1);
+  assert.equal(rep.totals.paid.amount.USD, 10);
+  assert.equal(rep.periods.length, 1); // all today
+  assert.match(rep.periods[0].period, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(rep.bills.map((x: { id: string }) => x.id).sort(), [a.id, b.id].sort());
+  assert.ok(rep.bills.find((x: { id: string }) => x.id === a.id).paymentRef.startsWith('SBX-P-'));
+
+  // By month: one line per month; the other patient is counted without the filter.
+  const m = (await clinic('GET', '/api/clinic/report?group=month&patient=Rapport')).data.report;
+  assert.match(m.periods[0].period, /^\d{4}-\d{2}$/);
+  assert.equal(m.totals.confirmed.count, 3);
+
+  // A range with nothing in it, and bad ranges.
+  assert.equal((await clinic('GET', '/api/clinic/report?from=2020-01-01&to=2020-01-31')).data.report.bills.length, 0);
+  assert.equal((await clinic('GET', '/api/clinic/report?from=2020-02-01&to=2020-01-01')).data.error, 'invalid_dates');
+  assert.equal((await clinic('GET', '/api/clinic/report?from=2020-01-01&to=2022-01-01')).data.error, 'range_too_long');
+  assert.equal((await clinic('GET', '/api/clinic/report?from=nope')).data.error, 'invalid_dates');
+
+  // Excel download of the same list.
+  const csv = await clinic.raw('/api/clinic/report?format=csv&patient=Rapport%20Kalala');
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('content-type') || '', /text\/csv/);
+  assert.match(csv.headers.get('content-disposition') || '', /attachment; filename="amanicare-rapport-/);
+  const text = await csv.text();
+  assert.equal(text.trim().split('\r\n').length, 3); // header + 2 bills
+  assert.match(text, /"Rapport Kalala";"RPT-1"|"RPT-1"/);
+
+  // Another hospital sees none of these; families and payers can't open reports.
+  await login(other, '+243810000002');
+  const o = (await other('GET', '/api/clinic/report?patient=Rapport')).data.report;
+  assert.equal(o.bills.length, 0);
+  assert.equal((await family('GET', '/api/clinic/report')).status, 403);
+  assert.equal((await payer('GET', '/api/clinic/report')).status, 403);
+});
