@@ -686,7 +686,6 @@
  "report.from": "Banda",
  "report.to": "Kino",
  "report.patient": "Mobɛli",
- "report.patientHint": "Nkombo ya mobɛli",
  "report.by.day": "Mokolo na mokolo",
  "report.by.month": "Sanza na sanza",
  "report.confirmed": "Ba factures endimami",
@@ -707,5 +706,6 @@
  "report.none": "Facture moko te endimami mpe mbongo moko te ezwami na eleko oyo.",
  "report.noneForPatient": "Facture moko te mpo na mobɛli oyo na eleko oyo.",
  "err.invalid_dates": "Ba dati oyo ezali malamu te.",
- "err.range_too_long": "Pona eleko oyo eleki mbula moko te."
+ "err.range_too_long": "Pona eleko oyo eleki mbula moko te.",
+ "report.allPatients": "Babɛli nyonso"
 }

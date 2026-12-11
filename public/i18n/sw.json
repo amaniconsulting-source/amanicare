@@ -113,7 +113,6 @@
  "report.from": "Kuanzia",
  "report.to": "Hadi",
  "report.patient": "Mgonjwa",
- "report.patientHint": "Jina la mgonjwa",
  "report.by.day": "Kwa siku",
  "report.by.month": "Kwa mwezi",
  "report.confirmed": "Ankara zilizothibitishwa",
@@ -134,5 +133,6 @@
  "report.none": "Hakuna ankara iliyothibitishwa wala malipo yaliyopokelewa katika muda huu.",
  "report.noneForPatient": "Hakuna ankara ya mgonjwa huyu katika muda huu.",
  "err.invalid_dates": "Tarehe hizi si sahihi.",
- "err.range_too_long": "Chagua muda usiozidi mwaka mmoja."
+ "err.range_too_long": "Chagua muda usiozidi mwaka mmoja.",
+ "report.allPatients": "Wagonjwa wote"
 }

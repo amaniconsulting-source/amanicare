@@ -685,7 +685,6 @@
  "report.from": "Du",
  "report.to": "Au",
  "report.patient": "Patient",
- "report.patientHint": "Nom du patient",
  "report.by.day": "Par jour",
  "report.by.month": "Par mois",
  "report.confirmed": "Factures confirmées",
@@ -706,5 +705,6 @@
  "report.none": "Aucune facture confirmée ni paiement reçu sur cette période.",
  "report.noneForPatient": "Aucune facture pour ce patient sur cette période.",
  "err.invalid_dates": "Les dates ne sont pas valides.",
- "err.range_too_long": "Choisissez une période d'un an au plus."
+ "err.range_too_long": "Choisissez une période d'un an au plus.",
+ "report.allPatients": "Tous les patients"
 }

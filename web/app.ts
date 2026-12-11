@@ -1336,7 +1336,7 @@ async function renderClinic(): Promise<void> {
 // ---------- hospital reports ----------
 interface ReportLine { count: number; amount: Partial<Record<'USD' | 'CDF', number>> }
 interface ClinicReport {
-  from: string; to: string; group: 'day' | 'month'; patient: string; truncated: boolean;
+  from: string; to: string; group: 'day' | 'month'; patient: string; truncated: boolean; patients: string[];
   totals: { confirmed: ReportLine; paid: ReportLine };
   periods: { period: string; confirmed: ReportLine; paid: ReportLine }[];
   bills: { id: string; ref: string; patient: string; billNumber: string; currency: 'USD' | 'CDF'; total: number; status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string }[];
@@ -1393,7 +1393,7 @@ async function renderClinicReport(): Promise<void> {
         <div class="grow"><label for="rTo">${t('report.to')}</label><input id="rTo" type="date" value="${esc(f.to)}" max="${kinDay()}"></div>
       </div>
       <label for="rPatient">${t('report.patient')}</label>
-      <input id="rPatient" type="search" autocomplete="off" placeholder="${t('report.patientHint')}" value="${esc(f.patient)}">
+      <select id="rPatient"><option value="">${t('report.allPatients')}</option>${f.patient ? `<option selected>${esc(f.patient)}</option>` : ''}</select>
       <div class="seg small" role="tablist">${(['day', 'month'] as const).map((g) =>
         `<button type="button" data-group="${g}" class="${f.group === g ? 'on' : ''}">${t('report.by.' + g)}</button>`).join('')}</div>
     </div>
@@ -1416,11 +1416,7 @@ async function renderClinicReport(): Promise<void> {
   };
   ($('#rFrom') as HTMLInputElement).onchange = dateChanged;
   ($('#rTo') as HTMLInputElement).onchange = dateChanged;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  ($('#rPatient') as HTMLInputElement).oninput = (e) => {
-    clearTimeout(timer);
-    timer = setTimeout(() => { f.patient = (e.target as HTMLInputElement).value.trim(); loadReport(); }, 350);
-  };
+  ($('#rPatient') as HTMLSelectElement).onchange = (e) => { f.patient = (e.target as HTMLSelectElement).value; loadReport(); };
   await loadReport();
 }
 
@@ -1433,6 +1429,13 @@ async function loadReport(): Promise<void> {
   try { r = (await api<{ report: ClinicReport }>('GET', '/api/clinic/report?' + reportQuery())).report; }
   catch (e) { if (seq === reportSeq) body.innerHTML = `<p class="notice">${esc(errText(e))}</p>`; return; }
   if (seq !== reportSeq || !body.isConnected) return; // a newer filter already asked
+  // Patients of the period; the picked one stays in the list even when it has nothing in this period.
+  const sel = $('#rPatient') as HTMLSelectElement | null;
+  if (sel) {
+    const names = r.patient && !r.patients.some((n) => n.toLowerCase() === r.patient.toLowerCase()) ? [r.patient, ...r.patients] : r.patients;
+    sel.innerHTML = `<option value="">${t('report.allPatients')}</option>` + names.map((n) =>
+      `<option value="${esc(n)}"${n.toLowerCase() === r.patient.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  }
   const range = r.from === r.to ? periodLabel(r.from, 'day') : `${periodLabel(r.from, 'day')} → ${periodLabel(r.to, 'day')}`;
   const statusText = (s: string): string => t('status.' + s);
   body.innerHTML = `

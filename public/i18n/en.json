@@ -685,7 +685,6 @@
  "report.from": "From",
  "report.to": "To",
  "report.patient": "Patient",
- "report.patientHint": "Patient name",
  "report.by.day": "By day",
  "report.by.month": "By month",
  "report.confirmed": "Bills confirmed",
@@ -706,5 +705,6 @@
  "report.none": "No bills confirmed and no payments received in this period.",
  "report.noneForPatient": "No bills for this patient in this period.",
  "err.invalid_dates": "These dates are not valid.",
- "err.range_too_long": "Choose a period of one year at most."
+ "err.range_too_long": "Choose a period of one year at most.",
+ "report.allPatients": "All patients"
 }

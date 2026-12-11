@@ -18,6 +18,8 @@ export interface ClinicReport {
   from: string; to: string; group: ReportGroup; patient: string;
   totals: { confirmed: ReportLine; paid: ReportLine };
   periods: ReportPeriod[]; bills: ReportBill[]; truncated: boolean;
+  /** Patients with a confirmed bill or a payment in the period, for the patient list (whatever patient is picked). */
+  patients: string[];
 }
 
 const MAX_BILLS = 2000;
@@ -59,7 +61,6 @@ export async function clinicReport(clinicId: string, opts: { from?: unknown; to?
   const { from, to } = parseRange(opts.from, opts.to);
   const group: ReportGroup = opts.group === 'month' ? 'month' : 'day';
   const patient = String(opts.patient ?? '').trim().slice(0, 80);
-  const like = patient ? '%' + patient.toLowerCase().replace(/[\\%_]/g, (c) => '\\' + c) + '%' : '';
 
   // Latest confirmation and latest payment to the hospital of each bill; kept when either falls in the range.
   const rows = await readAll<{
@@ -77,9 +78,9 @@ export async function clinicReport(clinicId: string, opts: { from?: unknown; to?
        FROM ev JOIN bills b ON b.id = ev.bill_id
       WHERE ((ev.confirmed_at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND ev.confirmed_at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}')
           OR (ev.paid_at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND ev.paid_at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}'))
-        AND ($4 = '' OR lower(b.patient_name) LIKE $4 ESCAPE '\\')
+        AND ($4 = '' OR lower(btrim(b.patient_name)) = lower($4))
       ORDER BY COALESCE(ev.paid_at, ev.confirmed_at) DESC
-      LIMIT ${MAX_BILLS + 1}`, clinicId, from, to, like);
+      LIMIT ${MAX_BILLS + 1}`, clinicId, from, to, patient);
 
   const bills: ReportBill[] = rows.slice(0, MAX_BILLS).map((r) => ({
     id: r.id, ref: r.ref, patient: r.patient_name, billNumber: r.bill_number || '', currency: r.currency, total: Number(r.total),
@@ -97,7 +98,17 @@ export async function clinicReport(clinicId: string, opts: { from?: unknown; to?
     if (inRange(b.paidAt)) { add(period(key(b.paidAt)).paid, b); add(totals.paid, b); }
   }
   const periods = [...byPeriod.values()].sort((a, b) => (a.period < b.period ? 1 : -1));
-  return { from, to, group, patient, totals, periods, bills, truncated: rows.length > MAX_BILLS };
+  // The patient list: one entry per name (case and spaces ignored), the most common spelling kept.
+  const names = await readAll<{ name: string }>(`
+    SELECT DISTINCT ON (lower(btrim(b.patient_name))) btrim(b.patient_name) AS name
+      FROM bill_events e JOIN bills b ON b.id = e.bill_id
+     WHERE b.clinic_id = $1 AND e.type IN ('clinic_confirmed', 'paid_to_clinic')
+       AND e.at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND e.at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}'
+     GROUP BY lower(btrim(b.patient_name)), btrim(b.patient_name)
+     ORDER BY lower(btrim(b.patient_name)), COUNT(*) DESC
+     LIMIT 1000`, clinicId, from, to);
+  const patients = names.map((n) => n.name).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
+  return { from, to, group, patient, totals, periods, bills, truncated: rows.length > MAX_BILLS, patients };
 }
 
 /** The bills of a report as a CSV file that opens in Excel (semicolons, UTF-8 with BOM, Kinshasa times). */

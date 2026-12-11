@@ -1220,10 +1220,16 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   assert.deepEqual(rep.bills.map((x: { id: string }) => x.id).sort(), [a.id, b.id].sort());
   assert.ok(rep.bills.find((x: { id: string }) => x.id === a.id).paymentRef.startsWith('SBX-P-'));
 
-  // By month: one line per month; the other patient is counted without the filter.
-  const m = (await clinic('GET', '/api/clinic/report?group=month&patient=Rapport')).data.report;
+  // The patient list of the period has each patient once, whatever patient is picked; a partial name matches nothing.
+  assert.ok(rep.patients.includes('Rapport Kalala') && rep.patients.includes('Rapport Mwamba'));
+  assert.equal(rep.patients.filter((n: string) => n.toLowerCase() === 'rapport kalala').length, 1);
+  assert.equal((await clinic('GET', '/api/clinic/report?patient=Rapport')).data.report.bills.length, 0);
+
+  // By month: one line per month.
+  const m = (await clinic('GET', '/api/clinic/report?group=month&patient=Rapport%20Mwamba')).data.report;
   assert.match(m.periods[0].period, /^\d{4}-\d{2}$/);
-  assert.equal(m.totals.confirmed.count, 3);
+  assert.equal(m.totals.confirmed.count, 1);
+  assert.equal(m.totals.confirmed.amount.USD, 11);
 
   // A range with nothing in it, and bad ranges.
   assert.equal((await clinic('GET', '/api/clinic/report?from=2020-01-01&to=2020-01-31')).data.report.bills.length, 0);
@@ -1242,8 +1248,9 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
 
   // Another hospital sees none of these; families and payers can't open reports.
   await login(other, '+243810000002');
-  const o = (await other('GET', '/api/clinic/report?patient=Rapport')).data.report;
+  const o = (await other('GET', '/api/clinic/report?patient=Rapport%20Kalala')).data.report;
   assert.equal(o.bills.length, 0);
+  assert.equal(o.patients.includes('Rapport Kalala'), false);
   assert.equal((await family('GET', '/api/clinic/report')).status, 403);
   assert.equal((await payer('GET', '/api/clinic/report')).status, 403);
 });
