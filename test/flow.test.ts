@@ -1251,6 +1251,29 @@ test('hospital reports: confirmed bills and payments received, by day or month, 
   const o = (await other('GET', '/api/clinic/report?patient=Rapport%20Kalala')).data.report;
   assert.equal(o.bills.length, 0);
   assert.equal(o.patients.includes('Rapport Kalala'), false);
+  // A hospital can't look at another hospital or filter by payer.
+  const sneak = (await other('GET', `/api/clinic/report?clinic=${grace.id}&patient=Rapport%20Kalala`)).data.report;
+  assert.equal(sneak.bills.length, 0);
+  assert.equal(sneak.payers, undefined);
+  assert.equal(rep.bills[0].payer, undefined); // hospitals don't get payer names or phones
+
+  // Admins: every hospital, or one; filter by payer; the lists to pick from; hospital and payer on each bill.
+  const admin = client(); await login(admin, '+15550000001');
+  const all = (await admin('GET', '/api/clinic/report?patient=Rapport%20Kalala')).data.report;
+  assert.equal(all.totals.confirmed.count, 2);
+  assert.ok(all.clinics.some((x: { id: string }) => x.id === grace.id));
+  const me = all.payers.find((x: { name: string }) => x.name === 'Report Payer');
+  assert.ok(me);
+  assert.equal(all.bills[0].clinic, 'Polyclinique La Grâce');
+  assert.equal(all.bills[0].payer, 'Report Payer');
+  const byPayer = (await admin('GET', `/api/clinic/report?payer=${me.id}`)).data.report;
+  assert.equal(byPayer.totals.confirmed.count, 3);
+  assert.deepEqual([...byPayer.patients].sort(), ['Rapport Kalala', 'Rapport Mwamba']);
+  assert.equal((await admin('GET', `/api/clinic/report?payer=${me.id}&clinic=${(clinics.find((c: { name: string }) => c.name === 'Clinique Bonne Santé')).id}`)).data.report.bills.length, 0);
+  const acsv = await (await admin.raw(`/api/clinic/report?format=csv&payer=${me.id}`)).text();
+  assert.match(acsv.split('\r\n')[0], /"Hôpital";"Payeur";"Tél. payeur"/);
+  assert.equal(acsv.trim().split('\r\n').length, 4);
+
   assert.equal((await family('GET', '/api/clinic/report')).status, 403);
   assert.equal((await payer('GET', '/api/clinic/report')).status, 403);
 });

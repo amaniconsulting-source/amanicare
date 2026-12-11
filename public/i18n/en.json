@@ -706,5 +706,11 @@
  "report.noneForPatient": "No bills for this patient in this period.",
  "err.invalid_dates": "These dates are not valid.",
  "err.range_too_long": "Choose a period of one year at most.",
- "report.allPatients": "All patients"
+ "report.allPatients": "All patients",
+ "admin.tab.reports": "Reports",
+ "report.adminSubtitle": "Bills confirmed by hospitals and payments made to hospitals.",
+ "report.payer": "Payer",
+ "report.allPayers": "All payers",
+ "report.allClinics": "All hospitals",
+ "report.paidAdmin": "Paid to hospitals"
 }

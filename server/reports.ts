@@ -10,6 +10,8 @@ export type ReportGroup = 'day' | 'month';
 export interface ReportBill {
   id: string; ref: string; patient: string; billNumber: string; currency: Currency; total: number;
   status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string;
+  /** Admin only. */
+  clinic?: string; payer?: string; payerPhone?: string;
 }
 type Sums = Partial<Record<Currency, number>>;
 export interface ReportLine { count: number; amount: Sums }
@@ -20,6 +22,10 @@ export interface ClinicReport {
   periods: ReportPeriod[]; bills: ReportBill[]; truncated: boolean;
   /** Patients with a confirmed bill or a payment in the period, for the patient list (whatever patient is picked). */
   patients: string[];
+  /** Admin only. */
+  payer?: string; clinic?: string;
+  payers?: { id: string; name: string; phone: string }[];
+  clinics?: { id: string; name: string }[];
 }
 
 const MAX_BILLS = 2000;
@@ -57,35 +63,56 @@ const add = (l: ReportLine, b: ReportBill): void => {
   l.amount[b.currency] = Math.round(((l.amount[b.currency] || 0) + Number(b.total)) * 100) / 100;
 };
 
-export async function clinicReport(clinicId: string, opts: { from?: unknown; to?: unknown; group?: unknown; patient?: unknown }): Promise<ClinicReport> {
+export interface ReportScope {
+  /** Hospital: always set for hospital staff; empty for an admin looking at every hospital. */
+  clinicId: string;
+  /** Admin views: also filter by payer, and show hospital and payer on each bill plus the lists to pick them. */
+  admin?: boolean;
+}
+
+export async function clinicReport(clinicId: string, opts: ReportOpts): Promise<ClinicReport> {
+  return billsReport({ clinicId }, opts);
+}
+type ReportOpts = { from?: unknown; to?: unknown; group?: unknown; patient?: unknown; payer?: unknown };
+
+export async function billsReport(scope: ReportScope, opts: ReportOpts): Promise<ClinicReport> {
   const { from, to } = parseRange(opts.from, opts.to);
   const group: ReportGroup = opts.group === 'month' ? 'month' : 'day';
   const patient = String(opts.patient ?? '').trim().slice(0, 80);
+  const payer = scope.admin ? String(opts.payer ?? '').trim().slice(0, 80) : '';
+  const clinic = scope.clinicId || '';
+  if (!clinic && !scope.admin) throw bad('invalid_clinic');
+  const inRangeSql = (col: string) => `(${col} >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND ${col} < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}')`;
 
   // Latest confirmation and latest payment to the hospital of each bill; kept when either falls in the range.
   const rows = await readAll<{
     id: string; ref: string; patient_name: string; bill_number: string | null; currency: Currency; total: string | number;
     status: string; confirmed_at: string | null; paid_at: string | null; payment_ref: string | null;
+    clinic_id: string; clinic_name: string | null; payer_id: string | null; payer_name: string | null; payer_phone: string | null;
   }>(`WITH ev AS (
        SELECT e.bill_id,
               MAX(e.at) FILTER (WHERE e.type = 'clinic_confirmed') AS confirmed_at,
               MAX(e.at) FILTER (WHERE e.type = 'paid_to_clinic') AS paid_at,
               (ARRAY_AGG(e.note ORDER BY e.id DESC) FILTER (WHERE e.type = 'paid_to_clinic'))[1] AS payment_ref
          FROM bill_events e JOIN bills b ON b.id = e.bill_id
-        WHERE b.clinic_id = $1 AND e.type IN ('clinic_confirmed', 'paid_to_clinic')
+        WHERE ($1 = '' OR b.clinic_id = $1) AND e.type IN ('clinic_confirmed', 'paid_to_clinic')
         GROUP BY e.bill_id)
-     SELECT b.id, b.ref, b.patient_name, b.bill_number, b.currency, b.total, b.status, ev.confirmed_at, ev.paid_at, ev.payment_ref
+     SELECT b.id, b.ref, b.patient_name, b.bill_number, b.currency, b.total, b.status, ev.confirmed_at, ev.paid_at, ev.payment_ref,
+            b.clinic_id, c.name AS clinic_name, b.payer_id, p.name AS payer_name, p.phone AS payer_phone
        FROM ev JOIN bills b ON b.id = ev.bill_id
-      WHERE ((ev.confirmed_at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND ev.confirmed_at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}')
-          OR (ev.paid_at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND ev.paid_at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}'))
+       LEFT JOIN clinics c ON c.id = b.clinic_id
+       LEFT JOIN users p ON p.id = b.payer_id
+      WHERE (${inRangeSql('ev.confirmed_at')} OR ${inRangeSql('ev.paid_at')})
         AND ($4 = '' OR lower(btrim(b.patient_name)) = lower($4))
+        AND ($5 = '' OR b.payer_id = $5)
       ORDER BY COALESCE(ev.paid_at, ev.confirmed_at) DESC
-      LIMIT ${MAX_BILLS + 1}`, clinicId, from, to, patient);
+      LIMIT ${MAX_BILLS + 1}`, clinic, from, to, patient, payer);
 
   const bills: ReportBill[] = rows.slice(0, MAX_BILLS).map((r) => ({
     id: r.id, ref: r.ref, patient: r.patient_name, billNumber: r.bill_number || '', currency: r.currency, total: Number(r.total),
     status: r.status, confirmedAt: utcIso(r.confirmed_at),
     paidAt: utcIso(r.paid_at), paymentRef: r.payment_ref || '',
+    ...(scope.admin ? { clinic: r.clinic_name || '', payer: r.payer_name || '', payerPhone: r.payer_phone || '' } : {}),
   }));
 
   const key = (iso: string): string => { const d = localDay(new Date(iso)); return group === 'month' ? d.slice(0, 7) : d; };
@@ -98,17 +125,33 @@ export async function clinicReport(clinicId: string, opts: { from?: unknown; to?
     if (inRange(b.paidAt)) { add(period(key(b.paidAt)).paid, b); add(totals.paid, b); }
   }
   const periods = [...byPeriod.values()].sort((a, b) => (a.period < b.period ? 1 : -1));
-  // The patient list: one entry per name (case and spaces ignored), the most common spelling kept.
+
+  // The lists to pick from: everything active in the period, under the other filters (not under its own).
+  const active = `FROM bill_events e JOIN bills b ON b.id = e.bill_id
+     WHERE e.type IN ('clinic_confirmed', 'paid_to_clinic') AND ${inRangeSql('e.at')}`;
   const names = await readAll<{ name: string }>(`
-    SELECT DISTINCT ON (lower(btrim(b.patient_name))) btrim(b.patient_name) AS name
-      FROM bill_events e JOIN bills b ON b.id = e.bill_id
-     WHERE b.clinic_id = $1 AND e.type IN ('clinic_confirmed', 'paid_to_clinic')
-       AND e.at >= ($2::date)::timestamp AT TIME ZONE '${REPORT_TZ}' AND e.at < (($3::date) + 1)::timestamp AT TIME ZONE '${REPORT_TZ}'
+    SELECT DISTINCT ON (lower(btrim(b.patient_name))) btrim(b.patient_name) AS name ${active}
+       AND ($1 = '' OR b.clinic_id = $1) AND ($4 = '' OR b.payer_id = $4)
      GROUP BY lower(btrim(b.patient_name)), btrim(b.patient_name)
      ORDER BY lower(btrim(b.patient_name)), COUNT(*) DESC
-     LIMIT 1000`, clinicId, from, to);
-  const patients = names.map((n) => n.name).sort((a, b) => a.localeCompare(b, 'fr', { sensitivity: 'base' }));
-  return { from, to, group, patient, totals, periods, bills, truncated: rows.length > MAX_BILLS, patients };
+     LIMIT 1000`, clinic, from, to, payer);
+  const byName = (a: string, b: string) => a.localeCompare(b, 'fr', { sensitivity: 'base' });
+  const patients = names.map((n) => n.name).sort(byName);
+  const out: ClinicReport = { from, to, group, patient, totals, periods, bills, truncated: rows.length > MAX_BILLS, patients };
+  if (scope.admin) {
+    const [payers, clinics] = await Promise.all([
+      readAll<{ id: string; name: string; phone: string }>(`
+        SELECT DISTINCT p.id, p.name, p.phone ${active.replace('JOIN bills b ON b.id = e.bill_id', 'JOIN bills b ON b.id = e.bill_id JOIN users p ON p.id = b.payer_id')}
+           AND ($1 = '' OR b.clinic_id = $1) AND ($4 = '' OR lower(btrim(b.patient_name)) = lower($4))
+         LIMIT 1000`, clinic, from, to, patient),
+      readAll<{ id: string; name: string }>('SELECT id, name FROM clinics ORDER BY name'),
+    ]);
+    out.payer = payer;
+    out.clinic = clinic;
+    out.payers = payers.sort((a, b) => byName(a.name || a.phone, b.name || b.phone));
+    out.clinics = clinics;
+  }
+  return out;
 }
 
 /** The bills of a report as a CSV file that opens in Excel (semicolons, UTF-8 with BOM, Kinshasa times). */
@@ -126,6 +169,9 @@ export function reportCsv(r: ClinicReport, lang: 'fr' | 'en' = 'fr'): string {
     return '"' + s.replace(/"/g, '""') + '"';
   };
   const amount = (n: number): string => (lang === 'en' ? n.toFixed(2) : n.toFixed(2).replace('.', ','));
-  const lines = [head, ...r.bills.map((b) => [b.ref, b.patient, b.billNumber, amount(b.total), b.currency, when(b.confirmedAt), when(b.paidAt), b.paymentRef, b.status])];
+  const admin = !!r.clinics;
+  if (admin) head.splice(2, 0, ...(lang === 'en' ? ['Hospital', 'Payer', 'Payer phone'] : ['Hôpital', 'Payeur', 'Tél. payeur']));
+  const lines = [head, ...r.bills.map((b) => [b.ref, b.patient, ...(admin ? [b.clinic, b.payer, b.payerPhone] : []),
+    b.billNumber, amount(b.total), b.currency, when(b.confirmedAt), when(b.paidAt), b.paymentRef, b.status])];
   return '﻿' + lines.map((l) => l.map(cell).join(';')).join('\r\n') + '\r\n';
 }

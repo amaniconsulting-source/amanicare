@@ -134,5 +134,11 @@
  "report.noneForPatient": "Hakuna ankara ya mgonjwa huyu katika muda huu.",
  "err.invalid_dates": "Tarehe hizi si sahihi.",
  "err.range_too_long": "Chagua muda usiozidi mwaka mmoja.",
- "report.allPatients": "Wagonjwa wote"
+ "report.allPatients": "Wagonjwa wote",
+ "admin.tab.reports": "Ripoti",
+ "report.adminSubtitle": "Ankara zilizothibitishwa na hospitali na malipo yaliyotumwa kwa hospitali.",
+ "report.payer": "Mlipaji",
+ "report.allPayers": "Walipaji wote",
+ "report.allClinics": "Hospitali zote",
+ "report.paidAdmin": "Yaliyolipwa kwa hospitali"
 }

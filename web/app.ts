@@ -7,7 +7,7 @@ initMonitoring();
 
 type Lang = 'fr' | 'en' | 'ln' | 'sw';
 type Role = 'payer' | 'family' | 'clinic' | 'admin';
-type AdminTab = 'overview' | 'support' | 'bills' | 'clinics' | 'users' | 'prices' | 'settings' | 'messages' | 'payments';
+type AdminTab = 'overview' | 'support' | 'bills' | 'reports' | 'clinics' | 'users' | 'prices' | 'settings' | 'messages' | 'payments';
 type Params = Record<string, string | number>;
 
 interface Me { id: string; phone: string; name: string; role: Role; lang: Lang; clinicId: string | null }
@@ -1339,7 +1339,8 @@ interface ClinicReport {
   from: string; to: string; group: 'day' | 'month'; patient: string; truncated: boolean; patients: string[];
   totals: { confirmed: ReportLine; paid: ReportLine };
   periods: { period: string; confirmed: ReportLine; paid: ReportLine }[];
-  bills: { id: string; ref: string; patient: string; billNumber: string; currency: 'USD' | 'CDF'; total: number; status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string }[];
+  bills: { id: string; ref: string; patient: string; billNumber: string; currency: 'USD' | 'CDF'; total: number; status: string; confirmedAt: string | null; paidAt: string | null; paymentRef: string; clinic?: string; payer?: string; payerPhone?: string }[];
+  clinic?: string; payer?: string; clinics?: { id: string; name: string }[]; payers?: { id: string; name: string; phone: string }[];
 }
 type ReportPreset = 'today' | 'month' | 'lastMonth' | 'custom';
 const kinDay = (d = new Date()): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Kinshasa', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -1355,8 +1356,8 @@ function presetRange(p: ReportPreset): { from: string; to: string } {
   }
   return { from: today.slice(0, 8) + '01', to: today };
 }
-const reportFilter: { preset: ReportPreset; from: string; to: string; group: 'day' | 'month'; patient: string } =
-  { preset: 'month', ...presetRange('month'), group: 'day', patient: '' };
+const reportFilter: { preset: ReportPreset; from: string; to: string; group: 'day' | 'month'; patient: string; clinic: string; payer: string } =
+  { preset: 'month', ...presetRange('month'), group: 'day', patient: '', clinic: '', payer: '' };
 
 const sumText = (l: ReportLine): string => {
   const parts = [l.amount.USD ? usd(l.amount.USD) : '', l.amount.CDF ? cdf(l.amount.CDF) : ''].filter(Boolean);
@@ -1373,18 +1374,33 @@ const periodLabel = (p: string, group: 'day' | 'month'): string => {
 const kinTime = (iso: string | null): string => iso
   ? new Date(iso).toLocaleString(state.lang === 'en' ? 'en-GB' : 'fr-FR', { timeZone: 'Africa/Kinshasa', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
   : '—';
-function reportQuery(extra: Record<string, string> = {}): string {
+function reportQuery(extra: Record<string, string> = {}, admin = false): string {
   const q = new URLSearchParams({ from: reportFilter.from, to: reportFilter.to, group: reportFilter.group, ...extra });
   if (reportFilter.patient) q.set('patient', reportFilter.patient);
+  if (admin && reportFilter.clinic) q.set('clinic', reportFilter.clinic);
+  if (admin && reportFilter.payer) q.set('payer', reportFilter.payer);
   return q.toString();
 }
 
 async function renderClinicReport(): Promise<void> {
   live = null; // reports don't redraw by themselves: the filters stay as typed
-  const f = reportFilter;
   app.innerHTML = `
     <h1>${t('clinic.title')}</h1><p class="muted">${t('report.subtitle')}</p>
     ${clinicViewSeg()}
+    <div id="reportView"></div>
+    ${helpLink()}`;
+  wireClinicViewSeg();
+  wireHelpLinks(app);
+  await mountReport($('#reportView'), false);
+}
+
+/** The report block (filters, totals, table, bills). Admins also pick a hospital and a payer. */
+async function mountReport(el: HTMLElement, admin: boolean): Promise<void> {
+  const f = reportFilter;
+  const sel = (id: string, all: string, current: string) =>
+    `<select id="${id}"><option value="">${t(all)}</option>${current ? `<option value="${esc(current)}" selected>…</option>` : ''}</select>`;
+  el.innerHTML = `
+    ${admin ? `<p class="muted">${t('report.adminSubtitle')}</p>` : ''}
     <div class="card report-filters">
       <div class="seg" role="tablist">${(['today', 'month', 'lastMonth', 'custom'] as const).map((p) =>
         `<button type="button" data-preset="${p}" class="${f.preset === p ? 'on' : ''}">${t('report.preset.' + p)}</button>`).join('')}</div>
@@ -1392,57 +1408,70 @@ async function renderClinicReport(): Promise<void> {
         <div class="grow"><label for="rFrom">${t('report.from')}</label><input id="rFrom" type="date" value="${esc(f.from)}" max="${kinDay()}"></div>
         <div class="grow"><label for="rTo">${t('report.to')}</label><input id="rTo" type="date" value="${esc(f.to)}" max="${kinDay()}"></div>
       </div>
+      ${admin ? `<label for="rClinic">${t('family.clinic')}</label>${sel('rClinic', 'report.allClinics', f.clinic)}` : ''}
       <label for="rPatient">${t('report.patient')}</label>
-      <select id="rPatient"><option value="">${t('report.allPatients')}</option>${f.patient ? `<option selected>${esc(f.patient)}</option>` : ''}</select>
+      ${sel('rPatient', 'report.allPatients', f.patient)}
+      ${admin ? `<label for="rPayer">${t('report.payer')}</label>${sel('rPayer', 'report.allPayers', f.payer)}` : ''}
       <div class="seg small" role="tablist">${(['day', 'month'] as const).map((g) =>
         `<button type="button" data-group="${g}" class="${f.group === g ? 'on' : ''}">${t('report.by.' + g)}</button>`).join('')}</div>
     </div>
-    <div id="reportBody"><p class="center"><span class="spinner"></span></p></div>
-    ${helpLink()}`;
-  wireClinicViewSeg();
-  wireHelpLinks(app);
-  $$('[data-preset]').forEach((b) => (b.onclick = () => {
+    <div id="reportBody"><p class="center"><span class="spinner"></span></p></div>`;
+  const again = () => mountReport(el, admin);
+  el.querySelectorAll<HTMLElement>('[data-preset]').forEach((b) => (b.onclick = () => {
     f.preset = b.dataset.preset as ReportPreset;
     if (f.preset !== 'custom') Object.assign(f, presetRange(f.preset));
     if (f.preset === 'today') f.group = 'day';
-    renderClinicReport();
+    again();
   }));
-  $$('[data-group]').forEach((b) => (b.onclick = () => { f.group = b.dataset.group as 'day' | 'month'; renderClinicReport(); }));
+  el.querySelectorAll<HTMLElement>('[data-group]').forEach((b) => (b.onclick = () => { f.group = b.dataset.group as 'day' | 'month'; again(); }));
   const dateChanged = () => {
     const from = ($('#rFrom') as HTMLInputElement).value; const to = ($('#rTo') as HTMLInputElement).value;
     if (!from || !to) return;
     f.from = from <= to ? from : to; f.to = from <= to ? to : from;
-    loadReport();
+    loadReport(admin);
   };
   ($('#rFrom') as HTMLInputElement).onchange = dateChanged;
   ($('#rTo') as HTMLInputElement).onchange = dateChanged;
-  ($('#rPatient') as HTMLSelectElement).onchange = (e) => { f.patient = (e.target as HTMLSelectElement).value; loadReport(); };
-  await loadReport();
+  ($('#rPatient') as HTMLSelectElement).onchange = (e) => { f.patient = (e.target as HTMLSelectElement).value; loadReport(admin); };
+  if (admin) {
+    ($('#rClinic') as HTMLSelectElement).onchange = (e) => { f.clinic = (e.target as HTMLSelectElement).value; loadReport(admin); };
+    ($('#rPayer') as HTMLSelectElement).onchange = (e) => { f.payer = (e.target as HTMLSelectElement).value; loadReport(admin); };
+  }
+  await loadReport(admin);
+}
+
+/** Fills a <select> with "all" + options, keeping the current choice even when it isn't in the list. */
+function fillSelect(id: string, all: string, opts: { value: string; label: string }[], current: string, currentLabel = current): void {
+  const s = $('#' + id) as HTMLSelectElement | null;
+  if (!s) return;
+  const same = (v: string) => v.toLowerCase() === current.toLowerCase();
+  const list = current && !opts.some((o) => same(o.value)) ? [{ value: current, label: currentLabel }, ...opts] : opts;
+  s.innerHTML = `<option value="">${t(all)}</option>` + list.map((o) =>
+    `<option value="${esc(o.value)}"${current && same(o.value) ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
 }
 
 let reportSeq = 0;
-async function loadReport(): Promise<void> {
+async function loadReport(admin = false): Promise<void> {
   const body = $('#reportBody');
   if (!body) return;
   const seq = ++reportSeq;
   let r: ClinicReport;
-  try { r = (await api<{ report: ClinicReport }>('GET', '/api/clinic/report?' + reportQuery())).report; }
+  try { r = (await api<{ report: ClinicReport }>('GET', '/api/clinic/report?' + reportQuery({}, admin))).report; }
   catch (e) { if (seq === reportSeq) body.innerHTML = `<p class="notice">${esc(errText(e))}</p>`; return; }
   if (seq !== reportSeq || !body.isConnected) return; // a newer filter already asked
-  // Patients of the period; the picked one stays in the list even when it has nothing in this period.
-  const sel = $('#rPatient') as HTMLSelectElement | null;
-  if (sel) {
-    const names = r.patient && !r.patients.some((n) => n.toLowerCase() === r.patient.toLowerCase()) ? [r.patient, ...r.patients] : r.patients;
-    sel.innerHTML = `<option value="">${t('report.allPatients')}</option>` + names.map((n) =>
-      `<option value="${esc(n)}"${n.toLowerCase() === r.patient.toLowerCase() ? ' selected' : ''}>${esc(n)}</option>`).join('');
+  // Lists of the period; a picked value stays in its list even when it has nothing in this period.
+  fillSelect('rPatient', 'report.allPatients', r.patients.map((n) => ({ value: n, label: n })), r.patient);
+  if (admin) {
+    fillSelect('rClinic', 'report.allClinics', (r.clinics || []).map((c) => ({ value: c.id, label: c.name })), r.clinic || '');
+    fillSelect('rPayer', 'report.allPayers', (r.payers || []).map((p) => ({ value: p.id, label: p.name ? `${p.name} · ${p.phone}` : p.phone })), r.payer || '', '—');
   }
   const range = r.from === r.to ? periodLabel(r.from, 'day') : `${periodLabel(r.from, 'day')} → ${periodLabel(r.to, 'day')}`;
   const statusText = (s: string): string => t('status.' + s);
   body.innerHTML = `
-    <p class="muted small">${esc(range)}${r.patient ? ` · ${t('report.patient')} : <b>${esc(r.patient)}</b>` : ''}</p>
+    <p class="muted small">${esc(range)}${admin && r.clinic ? ` · <b>${esc(r.clinics?.find((c) => c.id === r.clinic)?.name || '')}</b>` : ''}${r.patient ? ` · ${t('report.patient')} : <b>${esc(r.patient)}</b>` : ''}${admin && r.payer ? ` · ${t('report.payer')} : <b>${esc(r.payers?.find((p) => p.id === r.payer)?.name || '—')}</b>` : ''}</p>
     <div class="kpis report-kpis">
       <div class="kpi"><span>${t('report.confirmed')}</span><b>${r.totals.confirmed.count}</b><span>${esc(sumText(r.totals.confirmed))}</span></div>
-      <div class="kpi ok"><span>${t('report.paid')}</span><b>${r.totals.paid.count}</b><span>${esc(sumText(r.totals.paid))}</span></div>
+      <div class="kpi ok"><span>${t(admin ? 'report.paidAdmin' : 'report.paid')}</span><b>${r.totals.paid.count}</b><span>${esc(sumText(r.totals.paid))}</span></div>
     </div>
     ${r.periods.length ? `
     <div class="card scroll"><h2>${t(r.group === 'month' ? 'report.byMonth' : 'report.byDay')}</h2>
@@ -1454,17 +1483,18 @@ async function loadReport(): Promise<void> {
     <div class="card"><h2>${t('report.bills')} <span class="muted small">(${r.bills.length})</span></h2>
       <ul class="report-list">${r.bills.map((b) => `<li>
         <div class="row between"><b>${esc(b.patient)}</b><b class="num">${b.currency === 'CDF' ? cdf(b.total) : usd(b.total)}</b></div>
+        ${admin ? `<div class="small">🏥 ${esc(b.clinic || '')} · ${t('report.payer')} : ${esc(b.payer || '—')}${b.payerPhone ? ` <span class="muted">(${esc(b.payerPhone)})</span>` : ''}</div>` : ''}
         <div class="muted small">${esc(b.ref)}${b.billNumber ? ` · ${t('report.billNo')} ${esc(b.billNumber)}` : ''} · ${esc(statusText(b.status))}</div>
         <div class="small">${t('report.confirmedOn')} ${esc(kinTime(b.confirmedAt))}${b.paidAt ? ` · <span class="ok-text">${t('report.paidOn')} ${esc(kinTime(b.paidAt))}</span>` : ''}</div>
         ${b.paymentRef ? `<div class="muted small">${t('report.paymentRef')} ${esc(b.paymentRef)}</div>` : ''}
       </li>`).join('')}</ul>
       ${r.truncated ? `<p class="notice">${t('report.truncated')}</p>` : ''}
-      <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'csv' }))}" download>${t('report.csv')}</a>
+      <a class="btn secondary block" href="/api/clinic/report?${esc(reportQuery({ format: 'csv' }, admin))}" download>${t('report.csv')}</a>
     </div>` : `<div class="card"><p class="empty">${t(r.patient ? 'report.noneForPatient' : 'report.none')}</p></div>`}`;
 }
 
 // ---------- admin ----------
-const ADMIN_TABS: AdminTab[] = ['overview', 'support', 'bills', 'clinics', 'users', 'prices', 'settings', 'messages', 'payments'];
+const ADMIN_TABS: AdminTab[] = ['overview', 'support', 'bills', 'reports', 'clinics', 'users', 'prices', 'settings', 'messages', 'payments'];
 async function renderAdmin(): Promise<void> {
   app.innerHTML = `<h1>${t('admin.title')}</h1>
     <nav class="tabs">${ADMIN_TABS.map((k) => `<button data-tab="${k}" class="${state.adminTab === k ? 'on' : ''}">${t('admin.tab.' + k)}</button>`).join('')}</nav>
@@ -1543,6 +1573,7 @@ function wireUserActions(root: HTMLElement, list: { id: string; name: string; ph
 }
 
 const ADMIN: Record<AdminTab, (el: HTMLElement) => Promise<void>> = {
+  reports: (el) => mountReport(el, true),
   async overview(el) {
     // Only the bills that need a decision, however many bills there are in total.
     const [ov, { bills: review }, { bills: stuck }] = await Promise.all([

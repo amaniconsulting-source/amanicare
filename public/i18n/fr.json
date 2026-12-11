@@ -706,5 +706,11 @@
  "report.noneForPatient": "Aucune facture pour ce patient sur cette période.",
  "err.invalid_dates": "Les dates ne sont pas valides.",
  "err.range_too_long": "Choisissez une période d'un an au plus.",
- "report.allPatients": "Tous les patients"
+ "report.allPatients": "Tous les patients",
+ "admin.tab.reports": "Rapports",
+ "report.adminSubtitle": "Factures confirmées par les hôpitaux et paiements versés aux hôpitaux.",
+ "report.payer": "Payeur",
+ "report.allPayers": "Tous les payeurs",
+ "report.allClinics": "Tous les hôpitaux",
+ "report.paidAdmin": "Versés aux hôpitaux"
 }

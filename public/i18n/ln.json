@@ -707,5 +707,11 @@
  "report.noneForPatient": "Facture moko te mpo na mobɛli oyo na eleko oyo.",
  "err.invalid_dates": "Ba dati oyo ezali malamu te.",
  "err.range_too_long": "Pona eleko oyo eleki mbula moko te.",
- "report.allPatients": "Babɛli nyonso"
+ "report.allPatients": "Babɛli nyonso",
+ "admin.tab.reports": "Ba rapport",
+ "report.adminSubtitle": "Ba factures oyo ba lopitalo bandimaki mpe mbongo oyo epesamaki na ba lopitalo.",
+ "report.payer": "Mofuti",
+ "report.allPayers": "Bafuti nyonso",
+ "report.allClinics": "Ba lopitalo nyonso",
+ "report.paidAdmin": "Efutami na ba lopitalo"
 }
