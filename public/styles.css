@@ -238,7 +238,7 @@ ol.steps{padding-left:22px;display:grid;gap:8px}
 .badge{display:inline-block;min-width:20px;padding:0 6px;border-radius:999px;background:var(--bad);color:#fff;font-size:12px;line-height:20px;text-align:center}
 .help-btn{position:relative}
 .help-btn.unread::after{content:"";position:absolute;top:2px;right:2px;width:10px;height:10px;border-radius:50%;background:var(--bad);border:2px solid var(--card)}
-.sheet a{color:var(--brand)}
+.sheet a:not(.btn){color:var(--brand)}
 .verify-box{margin-top:10px;padding:12px;border:1px dashed var(--line);border-radius:12px}
 .verify-box p{margin:0 0 8px}
 .verify-box .chat-input input{flex:1;font-size:20px;letter-spacing:4px;text-align:center}
